@@ -1,0 +1,439 @@
+local _, ns = ...
+local NPA = _G.NemPetAlerts
+if not NPA then return end
+
+-- Listed in the Camelot TOC only because that TOC mirrors the retail one. Forever keeps the
+-- Lua aura read it already has.
+local projectID, camelotID = rawget(_G, "WOW_PROJECT_ID"), rawget(_G, "WOW_PROJECT_CAMELOT")
+if camelotID ~= nil and projectID == camelotID then return end
+
+-- ============================================================
+-- Pet crowd control, drawn and voiced by the client
+-- ============================================================
+-- Lua cannot read a pet's auras in combat on 12.1, so the rule chain cannot know the pet is
+-- crowd controlled. An AuraContainer can: the client matches the pet's auras against a filter
+-- and shows one button per match. The label is a fontstring on that button, so it is visible
+-- exactly while the pet carries a crowd control debuff, and no aura value ever reaches Lua.
+-- C_UnitAuras.AddAuraSound does the same for the voice cue, one registration per spell ID.
+--
+-- What follows from that:
+--   * This alert sits outside the priority chain. Whether the label is showing is not
+--     readable, so it can neither hide a lower alert nor be hidden by a higher one.
+--   * A button can be styled only while it is being created, or out of combat with aura
+--     secrecy off. A style change made inside an arena lands when the arena ends.
+--   * A setter called from addon code only marks the container dirty. Hiding and showing
+--     the container is what makes the client parse again.
+--   * The filter is a client token, so the label covers every crowd control debuff. The cue
+--     is bound to spell IDs, so it covers only the ones in PetCrowdControlSpells.lua.
+
+local L             = ns and ns.L
+local issecretvalue = NPA.issecretvalue or issecretvalue or function() return true end
+local C_UnitAuras   = C_UnitAuras
+local C_Secrets     = rawget(_G, "C_Secrets")
+local UnitIsVisible = rawget(_G, "UnitIsVisible")
+local pcall, pairs, ipairs, type = pcall, pairs, ipairs, type
+
+local UNIT              = "pet"
+local NO_UNIT           = "none"
+local GROUP_KEY         = "cc"
+local FILTER            = "CROWD_CONTROL|HARMFUL"
+local ALERT_KEY         = "petInCC"
+local ELEMENT_SIZE      = 20
+-- One row above the shared single position. Any ordinary alert can be on that row at the
+-- same moment, and two texts on one point are unreadable.
+local SINGLE_POSITION_Y = 0
+-- Inside instanced PvE a registration made in combat raises a blocked action instead of
+-- failing, and pcall does not catch that.
+local SOUND_SAFE_INSTANCES = { none = true, pvp = true, arena = true }
+local MAX_SOUND_FAILURES   = 3
+local STYLE_FIELDS = { "font", "size", "flags", "r", "g", "b", "text", "from", "to", "dur" }
+local WHITE = { r = 1, g = 1, b = 1 }
+
+local PetCC = {}
+NPA.PetCC = PetCC
+
+local state = {
+    labels        = {},
+    soundIDs      = {},
+    want          = {},
+    have          = {},
+    soundSig      = false,
+    soundFailures = 0,
+    shown         = false,
+    budget        = 1,
+    preview       = false,
+}
+
+local function Log(fmt, ...)
+    local diag = NPA.Diag
+    if diag then diag:Log("petcc", fmt, ...) end
+end
+
+local reported = {}
+local function LogOnce(key, fmt, ...)
+    if reported[key] then return end
+    reported[key] = true
+    Log(fmt, ...)
+end
+
+local function FindAlert()
+    local mod = NPA.activeModule
+    if not mod or not mod.alerts then return nil end
+    for _, alert in ipairs(mod.alerts) do
+        if alert.legacyKey == ALERT_KEY then return alert end
+    end
+    return nil
+end
+
+local function ReadStyle(alert)
+    local db, want = NPA.db, state.want
+    local col = (db.alertColors and db.alertColors[alert.key]) or alert.defaultColor or WHITE
+    local custom = db[alert.key .. "AlertText"]
+    want.font, want.size, want.flags = NPA.GetAlertFont()
+    want.r, want.g, want.b = col.r, col.g, col.b
+    want.text = (custom and custom ~= "") and custom or (L and L[alert.text]) or alert.text
+    want.from, want.to, want.dur = NPA.GetFlashStyle()
+end
+
+local function StyleDiffers()
+    local want, have = state.want, state.have
+    for _, field in ipairs(STYLE_FIELDS) do
+        if want[field] ~= have[field] then return true end
+    end
+    return false
+end
+
+local function ApplyText(label)
+    local want = state.want
+    -- Text first: a font the client rejects must still leave a readable label behind.
+    label.text:SetText(want.text)
+    label.text:SetTextColor(want.r, want.g, want.b)
+    if want.font then NPA.ApplyAlertFont(label.text, want.font, want.size, want.flags) end
+end
+
+-- A static label is the same animation with both ends at full alpha, because an adopted
+-- animation group cannot be detached from its button again.
+local function ApplyFlash(label)
+    if not label.fadeOut then return end
+    local want = state.want
+    label.fadeOut:SetFromAlpha(want.from)
+    label.fadeOut:SetToAlpha(want.to)
+    label.fadeOut:SetDuration(want.dur)
+    label.fadeIn:SetFromAlpha(want.to)
+    label.fadeIn:SetToAlpha(want.from)
+    label.fadeIn:SetDuration(want.dur)
+end
+
+local function StylingRestricted()
+    if NPA.ReadBoolean(InCombatLockdown) ~= false then return true end
+    if C_Secrets and C_Secrets.ShouldAurasBeSecret then
+        return NPA.ReadBoolean(C_Secrets.ShouldAurasBeSecret) ~= false
+    end
+    return false
+end
+
+local function Restyle()
+    for index, label in ipairs(state.labels) do
+        local ok, err = pcall(ApplyText, label)
+        if ok then ok, err = pcall(ApplyFlash, label) end
+        if not ok then LogOnce("restyle", "restyle of label %d failed: %s", index, tostring(err)) end
+    end
+    local want, have = state.want, state.have
+    for _, field in ipairs(STYLE_FIELDS) do have[field] = want[field] end
+end
+
+-- Runs once per button the client pre-allocates, before the client restricts the button.
+local function InitializeButton(button)
+    local ok, err = pcall(function()
+        pcall(button.SetFlattensRenderLayers, button, true)
+        pcall(button.EnableMouse, button, false)
+        button:SetSize(ELEMENT_SIZE, ELEMENT_SIZE)
+
+        local text = button:CreateFontString(nil, "OVERLAY", "GameFontNormalHuge")
+        text:SetPoint("CENTER", button, "CENTER", 0, 0)
+        text:SetJustifyH("CENTER")
+        text:SetShadowOffset(2, -2)
+
+        local label = { button = button, text = text }
+        state.labels[#state.labels + 1] = label
+        ApplyText(label)
+
+        -- The flash is optional. A client that refuses the animation still shows the label.
+        local flashOk, flashErr = pcall(function()
+            local group = button:CreateAnimationGroup()
+            group:SetLooping("REPEAT")
+            local fadeOut = group:CreateAnimation("Alpha")
+            fadeOut:SetOrder(1)
+            local fadeIn = group:CreateAnimation("Alpha")
+            fadeIn:SetOrder(2)
+            label.fadeOut, label.fadeIn = fadeOut, fadeIn
+            ApplyFlash(label)
+            button:AddAuraShownAnimation(group)
+        end)
+        if not flashOk then
+            label.fadeOut, label.fadeIn = nil, nil
+            LogOnce("flash", "label flash unavailable: %s", tostring(flashErr))
+        end
+    end)
+    if not ok then LogOnce("init", "label button setup failed: %s", tostring(err)) end
+end
+
+local function Build(alert)
+    ReadStyle(alert)
+    local built
+    local ok, err = pcall(function()
+        local anchor = state.anchor
+        if not anchor then
+            anchor = CreateFrame("Frame", "NemPetAlertsPetCCAnchor", UIParent)
+            anchor:SetSize(1, 1)
+            anchor:SetFrameStrata("HIGH")
+            state.anchor = anchor
+        end
+
+        built = CreateFrame("AuraContainer", "NemPetAlertsPetCCContainer", anchor,
+            "CustomAuraContainerTemplate")
+        -- Hidden while the group is declared: a visible container parses at once, before its
+        -- group carries the filter, and that first parse is what would stay on screen.
+        built:Hide()
+        built:SetUnit(UNIT)
+
+        local options = {
+            maxFrameCount   = 1,
+            initializeFrame = InitializeButton,
+            layout = {
+                elementSpacing = 0,
+                lineSpacing    = 0,
+                elementWidth   = ELEMENT_SIZE,
+                elementHeight  = ELEMENT_SIZE,
+            },
+        }
+        local sortMethod    = rawget(_G, "AuraContainerSortMethod")
+        local sortDirection = rawget(_G, "AuraContainerSortDirection")
+        if sortMethod and sortDirection then
+            options.sortMethod    = sortMethod.AuraInstanceIDOnly
+            options.sortDirection = sortDirection.Normal
+        end
+        built:AddAuraGroup(GROUP_KEY, FILTER, options)
+        built:SetPoint("CENTER", anchor, "CENTER", 0, 0)
+
+        if #state.labels == 0 then error("no label button was initialized") end
+    end)
+
+    if not ok then
+        -- Containers cannot be destroyed. A half-built one stays hidden for the session and
+        -- the rule chain keeps the alert, exactly as before this file existed.
+        state.failed = true
+        if built then pcall(built.Hide, built) end
+        NPA._errors["PetCC:build"] = { msg = tostring(err), time = GetTime() }
+        Log("engine label unavailable: %s", tostring(err))
+        return false
+    end
+
+    state.container = built
+    local want, have = state.want, state.have
+    for _, field in ipairs(STYLE_FIELDS) do have[field] = want[field] end
+    Log("engine label built with %d buttons", #state.labels)
+    return true
+end
+
+local function Bounce()
+    local container = state.container
+    if not container or not state.shown then return end
+    local ok, err = pcall(function()
+        container:Hide()
+        container:Show()
+    end)
+    if not ok then LogOnce("bounce", "container refresh failed: %s", tostring(err)) end
+end
+
+local function SetShown(shown)
+    if shown == state.shown then return end
+    local container = state.container
+    local ok, err = pcall(container.SetShown, container, shown)
+    if not ok then
+        LogOnce("shown", "container visibility change failed: %s", tostring(err))
+        return
+    end
+    state.shown = shown
+    Log("label %s", shown and "armed" or "disarmed")
+end
+
+-- A unit outside the visible world stops being filtered, and the container then matches
+-- unrelated debuffs. Zero buttons is the only way to say "show nothing" for such a unit.
+-- Visibility has no event, so this is re-asked on every pet and player event instead.
+local function PetVisible()
+    if not UnitIsVisible then return true end
+    local ok, visible = pcall(UnitIsVisible, UNIT)
+    if not ok or issecretvalue(visible) then return true end
+    return visible and true or false
+end
+
+local function SetBudget(budget)
+    if budget == state.budget then return end
+    local container = state.container
+    local ok, err = pcall(container.SetAuraGroupMaxFrameCount, container, GROUP_KEY, budget)
+    if not ok then
+        LogOnce("budget", "button budget change failed: %s", tostring(err))
+        return
+    end
+    state.budget = budget
+    Bounce()
+end
+
+local function PlaceAnchor(alert)
+    local db = NPA.db
+    local scale = ((db and db.fontSize) or 25) / 25
+    local y = ((db and db.singleAlertPosition) and SINGLE_POSITION_Y or NPA.ResolveAlertY(alert)) * scale
+    if y == state.y then return end
+    state.anchor:ClearAllPoints()
+    state.anchor:SetPoint("CENTER", NPA.display, "CENTER", 0, y)
+    state.y = y
+end
+
+-- The token keeps its name when a new pet takes it, so the container sees no change and
+-- keeps the previous pet's auras. Pointing it at nobody and back is a change it does see.
+local function RefreshOccupant()
+    local container = state.container
+    if not container then return end
+    local ok, err = pcall(function()
+        container:SetUnit(NO_UNIT)
+        container:SetUnit(UNIT)
+    end)
+    if not ok then LogOnce("occupant", "pet swap refresh failed: %s", tostring(err)) end
+    Bounce()
+end
+
+-- ============================================================
+-- Voice cue
+-- ============================================================
+local function CanChangeSounds()
+    local inCombat = NPA.ReadBoolean(InCombatLockdown)
+    if inCombat == false then return true end
+    if inCombat == nil then return false end
+    local ok, _, instanceType = pcall(IsInInstance)
+    return ok and not issecretvalue(instanceType) and SOUND_SAFE_INSTANCES[instanceType] == true
+end
+
+-- `live` is the label's own gate, so the cue is registered exactly while the label may show.
+-- An unreadable resting state already leaves it false.
+local function SyncSounds(live, alert)
+    if not (C_UnitAuras and C_UnitAuras.AddAuraSound and C_UnitAuras.RemoveAuraSound) then return end
+    local spellIDs = NPA.PetCrowdControlSpellIDs
+    local trigger = Enum and Enum.UnitAuraSoundTrigger and Enum.UnitAuraSoundTrigger.Added
+    if type(spellIDs) ~= "table" or trigger == nil then return end
+
+    local path, channel
+    if live then path, channel = NPA.ResolveAlertSound(alert.key) end
+
+    local sig = path and (path .. "|" .. channel) or false
+    if sig == state.soundSig then return end
+    -- Not recorded as applied, so the next event that reaches Sync asks again.
+    if not CanChangeSounds() then return end
+
+    local ids = state.soundIDs
+    for index = #ids, 1, -1 do
+        pcall(C_UnitAuras.RemoveAuraSound, ids[index])
+        ids[index] = nil
+    end
+
+    if not path then
+        state.soundSig = false
+        Log("cue registrations removed")
+        return
+    end
+
+    local info = { unitToken = UNIT, soundFileName = path, outputChannel = channel }
+    local firstError
+    for spellID in pairs(spellIDs) do
+        info.spellID = spellID
+        local ok, id = pcall(C_UnitAuras.AddAuraSound, trigger, info)
+        if ok and not issecretvalue(id) and type(id) == "number" then
+            ids[#ids + 1] = id
+        elseif not ok and not firstError then
+            firstError = id
+        end
+    end
+
+    if #ids > 0 then
+        state.soundSig = sig
+        state.soundFailures = 0
+        Log("cue registered for %d spells: %s", #ids, tostring(path))
+        return
+    end
+
+    state.soundFailures = state.soundFailures + 1
+    if state.soundFailures >= MAX_SOUND_FAILURES then
+        -- Recorded as applied so a client that refuses every registration is not asked 161
+        -- times on each event. A settings change produces a new signature and one more try.
+        state.soundSig = sig
+        Log("cue registration abandoned: %s", tostring(firstError or "client returned no id"))
+    else
+        state.soundSig = nil
+    end
+end
+
+-- ============================================================
+-- Sync
+-- ============================================================
+-- Called after every Evaluate and every settings redraw. Each step compares against what
+-- was last applied, so an event that changes nothing costs a few table reads.
+function PetCC.Sync()
+    if state.failed then return end
+    local db, display = NPA.db, NPA.display
+    if not db or not display then return end
+
+    local alert = FindAlert()
+    local wanted = (db.enabled and alert and db[alert.key .. "Enabled"]) and true or false
+
+    if not state.container then
+        -- A build refused in combat would disable the label for the session. PLAYER_REGEN_ENABLED
+        -- reaches Sync again, and the rule chain keeps the alert until the build lands.
+        if not wanted or NPA.ReadBoolean(InCombatLockdown) ~= false or not Build(alert) then return end
+    end
+
+    if wanted then
+        ReadStyle(alert)
+        PlaceAnchor(alert)
+        if StyleDiffers() and not StylingRestricted() then Restyle() end
+        SetBudget(PetVisible() and 1 or 0)
+    end
+
+    local live = wanted and NPA.LiveAlertsAllowed()
+    SetShown(live and not state.preview)
+    SyncSounds(live, alert)
+end
+
+-- True once the client owns the label. The rule chain then stops answering for this alert,
+-- so the label and the cue are never produced twice.
+function PetCC.IsActive()
+    return state.container ~= nil and not state.failed
+end
+
+function PetCC.Status()
+    return "engine=" .. tostring(PetCC.IsActive())
+        .. "  armed=" .. tostring(state.shown)
+        .. "  budget=" .. tostring(state.budget)
+        .. "  labels=" .. tostring(#state.labels)
+        .. "  cues=" .. tostring(#state.soundIDs)
+        .. "  stylePending=" .. tostring(state.container ~= nil and StyleDiffers())
+        .. "  editPreview=" .. tostring(state.preview)
+end
+
+-- ============================================================
+-- Events
+-- ============================================================
+local events = CreateFrame("Frame")
+events:SetScript("OnEvent", function(_, event, arg1)
+    if event == "AURA_DATA_PROVIDER_SWITCH" then
+        -- Edit Mode feeds every aura container placeholder auras and offers no opt-out.
+        -- A hidden container never parses them.
+        if issecretvalue(arg1) then return end
+        state.preview = arg1 ~= true
+    elseif event == "UNIT_PET" then
+        RefreshOccupant()
+    end
+    if NPA.SafeCall("PetCC", PetCC.Sync) then NPA._errors.PetCC = nil end
+end)
+pcall(events.RegisterEvent, events, "AURA_DATA_PROVIDER_SWITCH")
+pcall(events.RegisterEvent, events, "PLAYER_REGEN_ENABLED")
+pcall(events.RegisterUnitEvent, events, "UNIT_PET", "player")
