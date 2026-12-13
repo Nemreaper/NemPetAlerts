@@ -119,7 +119,6 @@ local HunterMarksmanship = {
         "PLAYER_MOUNT_DISPLAY_CHANGED",
         "UNIT_ENTERED_VEHICLE",
         "UNIT_EXITED_VEHICLE",
-        "UNIT_SPELLCAST_SUCCEEDED",
         "PET_BAR_UPDATE",
         "PET_BAR_UPDATE_USABLE",
         "PET_UI_UPDATE",
@@ -129,6 +128,7 @@ local HunterMarksmanship = {
     extraUnitEvents = {
         { "UNIT_HEALTH", "pet" },
         { "UNIT_MAXHEALTH", "pet" },
+        { "UNIT_SPELLCAST_SUCCEEDED", "player", "pet" },
     },
 }
 

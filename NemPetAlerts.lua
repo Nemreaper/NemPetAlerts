@@ -26,7 +26,7 @@ local function IsAccessible(value)
     return ok and not issecretvalue(accessible) and accessible == true
 end
 
-local NPA_VERSION = "v12.1.18"
+local NPA_VERSION = "v12.1.19"
 
 -- Shared Nem diagnostics logger, nil until PLAYER_LOGIN registers this addon as a source.
 local NPADiag
@@ -626,10 +626,10 @@ local FONT_NAME_RENAMES = {
 
 local function NormalizeMediaNames(settings)
     if type(settings) ~= "table" then return end
-    if REMOVED_FONTS[settings.fontName] then settings.fontName = DEFAULT_FONT_NAME end
     if FONT_NAME_RENAMES[settings.fontName] then
         settings.fontName = FONT_NAME_RENAMES[settings.fontName]
     end
+    if REMOVED_FONTS[settings.fontName] then settings.fontName = DEFAULT_FONT_NAME end
     for key, value in pairs(settings) do
         if type(key) == "string" and key:match("SoundName$") and SOUND_NAME_RENAMES[value] then
             settings[key] = SOUND_NAME_RENAMES[value]
@@ -2659,6 +2659,7 @@ local function ActivateModule(key, mod)
 
     if not activateOk then
         DeactivateCurrentModule()
+        if NPA.PetCC and SafeCall("PetCC", NPA.PetCC.Sync) then NPA._errors.PetCC = nil end
         return
     end
 
@@ -2670,10 +2671,10 @@ local function ActivateModule(key, mod)
     if NPA.RefreshOptions then NPA.RefreshOptions(true) end
 end
 
-local function StartLiveSpecRefresh()
+local function StartLiveSpecRefresh(allowTeardownOnUnknown)
     local key, mod, liveSpecID = FindActiveModule(false)
     if not liveSpecID then
-        DeactivateCurrentModule()
+        if allowTeardownOnUnknown then DeactivateCurrentModule() end
     elseif key and mod then
         if key ~= NPA.activeModuleKey then ActivateModule(key, mod) end
     else
@@ -4968,7 +4969,7 @@ end
 
 -- Retire audio authority synchronously, before a coalesced evaluator can run.
 -- Keep accepted episode history: invalidation is not a proven falling edge.
-local function InvalidateEventCue(event, unit)
+local function InvalidateEventCue(event, unit, _, spellID)
     if event:sub(1, 5) == "UNIT_" then
         -- Unknown identity cannot validate the old observation.
         if IsAccessible(unit) then
@@ -4977,6 +4978,10 @@ local function InvalidateEventCue(event, unit)
             elseif event == "UNIT_TARGET" or event == "UNIT_HEALTH" or event == "UNIT_MAXHEALTH" then
                 if unit ~= "pet" then return end
             elseif unit ~= "player" and unit ~= "pet" then
+                return
+            elseif event == "UNIT_SPELLCAST_SUCCEEDED"
+                and IsAccessible(spellID) and type(spellID) == "number"
+                and spellID ~= 209997 and spellID ~= 210000 then
                 return
             end
         end
@@ -5026,7 +5031,7 @@ NPA:SetScript("OnEvent", function(self, event, ...)
     if event == "PLAYER_SPECIALIZATION_CHANGED" or event == "ACTIVE_PLAYER_SPECIALIZATION_CHANGED" then
         local unit = ...
         if event == "PLAYER_SPECIALIZATION_CHANGED" and (not IsAccessible(unit) or unit ~= "player") then return end
-        StartLiveSpecRefresh()
+        StartLiveSpecRefresh(true)
         return
     end
 
@@ -5073,9 +5078,9 @@ NPA:SetScript("OnEvent", function(self, event, ...)
     end
 
     if event == "PLAYER_REGEN_ENABLED" and (specIDDegraded or not self.activeModule) then
-        StartLiveSpecRefresh()
+        StartLiveSpecRefresh(false)
     elseif event == "SPELLS_CHANGED" or event == "PLAYER_ENTERING_WORLD" then
-        StartLiveSpecRefresh()
+        StartLiveSpecRefresh(false)
     end
 
     mod = self.activeModule

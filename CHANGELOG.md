@@ -2,6 +2,20 @@
 
 ---
 
+## v12.1.19 — December 13, 2026
+
+### Reliability & Combat Stability
+
+- **Preserved active alerts when spec reads are restricted in combat.** `SPELLS_CHANGED`, `PLAYER_ENTERING_WORLD`, and `PLAYER_REGEN_ENABLED` no longer deactivate the active spec module when `GetSpecialization` or `GetSpecializationInfo` returns a restricted value mid-encounter.
+- **Prevented Hunter rotation casts from cancelling queued voice cues.** Ordinary player/pet spellcasts no longer cancel deferred voice alerts waiting on cooldown or peer voice reservations, and Hunter `UNIT_SPELLCAST_SUCCEEDED` listeners are now unit-filtered to `player` and `pet`.
+- **Synced Pet In CC teardown on activation errors.** If a spec module fails during activation, `PetCC` is immediately resynced so its label and aura sounds do not stay armed.
+- **Fixed legacy font migration ordering.** Profiles still storing the legacy `"Fritz Quadrata"` font name now normalize cleanly to the default alert font on load.
+
+### WoW Forever
+
+- **Fixed Demon Died priority with Demonic Sacrifice + Demonic Pact.** When a Forever Warlock's demon dies and despawns while the Demonic Sacrifice buff is already active under Demonic Pact, the addon now shows **Demon Died** instead of **Summon Demon**.
+- **Kept Forever-only voice names out of Retail enUS locale.** Regenerated `Locales/enUS.lua` so the Forever-only `"Hunter: Feed Pet"` voice key stays scoped to `Forever/ForeverVoices.lua`.
+
 ## v12.1.18 — December 5, 2026
 
 ### Patch 12.2 PTR Compatibility

@@ -5,7 +5,7 @@
 ## Notes: Pet status warnings for all pet classes. Type /npa to open options.
 ## IconTexture: Interface\AddOns\NemPetAlerts\Media\logo
 ## Author: Nemreaper
-## Version: 12.1.18
+## Version: 12.1.19
 ## SavedVariables: NemPetAlertsSV, NemDiagnosticsDB
 ## X-License: MIT
 

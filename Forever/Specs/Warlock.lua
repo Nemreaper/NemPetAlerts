@@ -254,6 +254,9 @@ function WarlockForever:GetHighestPriorityAlert(db)
             if NPA.ReadBoolean(InCombatLockdown) ~= false or GetTime() < state.sacGraceUntil then
                 return nil
             end
+            if sacrificed and pact and db.petDeadEnabled and state.petResurrecting then
+                return 1
+            end
             if not NPA.ShouldSuppressNoPet() then
                 return db.noPetEnabled and SummonDemonSlot() or nil
             end

@@ -110,7 +110,6 @@ local strings = {
     ["Higher preempts lower · Generic SFX bypass queue"] = "Higher preempts lower · Generic SFX bypass queue",
     ["HUD Typography"] = "HUD Typography",
     ["Hunter: Call Pet"] = "Hunter: Call Pet",
-    ["Hunter: Feed Pet"] = "Hunter: Feed Pet",
     ["Hunter: Heal Pet"] = "Hunter: Heal Pet",
     ["Hunter: Pet Died"] = "Hunter: Pet Died",
     ["Hunter: Pet in CC"] = "Hunter: Pet in CC",
