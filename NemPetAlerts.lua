@@ -26,7 +26,7 @@ local function IsAccessible(value)
     return ok and not issecretvalue(accessible) and accessible == true
 end
 
-local NPA_VERSION = "v12.1.19"
+local NPA_VERSION = "v12.1.20"
 
 -- Shared Nem diagnostics logger, nil until PLAYER_LOGIN registers this addon as a source.
 local NPADiag
@@ -4147,10 +4147,14 @@ function NPA:BuildOptionsPanel()
     gateLogo:SetPoint("CENTER", gateSeat, "CENTER", 0, 0)
     local gateFrameTex = gateLogo:CreateTexture(nil, "ARTWORK", nil, 0)
     gateFrameTex:SetAllPoints(true)
-    gateFrameTex:SetTexture(NPA_MEDIA .. "emblem-frame")
+    gateFrameTex:SetTexture(NPA_MEDIA .. "emblem-frame", nil, nil, "TRILINEAR")
+    if gateFrameTex.SetSnapToPixelGrid then gateFrameTex:SetSnapToPixelGrid(false) end
+    if gateFrameTex.SetTexelSnappingBias then gateFrameTex:SetTexelSnappingBias(0) end
     local gateMarkTex = gateLogo:CreateTexture(nil, "ARTWORK", nil, 1)
     gateMarkTex:SetAllPoints(true)
-    gateMarkTex:SetTexture(NPA_MEDIA .. "emblem-mark")
+    gateMarkTex:SetTexture(NPA_MEDIA .. "emblem-mark", nil, nil, "TRILINEAR")
+    if gateMarkTex.SetSnapToPixelGrid then gateMarkTex:SetSnapToPixelGrid(false) end
+    if gateMarkTex.SetTexelSnappingBias then gateMarkTex:SetTexelSnappingBias(0) end
     panel:TrackColor(function(r, g, b)
         local lr, lg, lb = UI.ComputeLightColor(r, g, b)
         gateMarkTex:SetVertexColor(lr, lg, lb, 1)

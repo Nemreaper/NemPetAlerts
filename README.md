@@ -2,7 +2,7 @@
 
 Pet status warnings for all pet classes. Type /npa to open options.
 
-Latest release: **`v12.1.19`**
+Latest release: **`v12.1.20`**
 
 ## Supported Game Versions
 
