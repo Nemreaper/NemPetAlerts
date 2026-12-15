@@ -2,6 +2,12 @@
 
 ---
 
+## v12.1.21 — December 14, 2026
+
+### Localization — Complete 10-Language Options Panel
+
+- **Full options panel translations.** Completed translations across all 10 supported non-English languages (German, Spanish EU/MX, French, Italian, Korean, Portuguese, Russian, Simplified Chinese, and Traditional Chinese) for every `/npa` options tab, alert row control, pet heal threshold and town toggle controls, voice priority label, HUD typography setting, profile import/export message, and bundled sound effect names.
+
 ## v12.1.20 — December 13, 2026
 
 ### UI & Visual Polish
