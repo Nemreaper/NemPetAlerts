@@ -4,9 +4,16 @@ Pet status, missing-pet, passive-stance, and pet crowd-control warnings for all 
 
 [Download on CurseForge](https://www.curseforge.com/wow/addons/nem-pet-alerts) · [Download GitHub ZIP (v12.1.21)](https://github.com/Nemreaper/NemPetAlerts/releases/latest) · [Nem's Nexus Discord](https://discord.gg/jCp23AmQ6P)
 
+![Nem: Pet Alerts](images/cover.png)
+
+<details>
+<summary>Screenshots</summary>
+
 ![Pet on Passive warning firing in combat](https://media.forgecdn.net/attachments/2294/930/pet-g1-hero-jpg.jpg)
 
 *Pet on Passive warning firing in combat. From the [public CurseForge gallery](https://www.curseforge.com/wow/addons/nem-pet-alerts/gallery).*
+
+</details>
 
 ## Download and install
 
