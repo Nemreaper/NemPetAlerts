@@ -1,8 +1,20 @@
 # Nem: Pet Alerts
 
-Pet status warnings for all pet classes. Type /npa to open options.
+Catch missing, passive or crowd-controlled pets with prominent status warnings.
 
-Latest release: **`v12.1.21`**
+[Download on CurseForge](https://www.curseforge.com/wow/addons/nem-pet-alerts) · [Download the GitHub ZIP](https://github.com/Nemreaper/NemPetAlerts/releases/latest)
+
+![Pet on Passive warning firing in combat](https://media.forgecdn.net/attachments/2294/930/pet-g1-hero-jpg.jpg)
+
+*Pet on Passive warning firing in combat. From the [public CurseForge gallery](https://www.curseforge.com/wow/addons/nem-pet-alerts/gallery).*
+
+## Start here
+
+1. Install the addon with CurseForge, or extract the release ZIP into `Interface/AddOns/`.
+2. Restart WoW or run `/reload`, then enter `/npa` to open options.
+3. Use the options preview to check placement and readability, then choose the alerts you want for your spec.
+
+Requires World of Warcraft Retail or WoW Forever. The supported interface versions and manual installation steps are below.
 
 ## Supported Game Versions
 
