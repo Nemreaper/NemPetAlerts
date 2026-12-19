@@ -26,7 +26,7 @@ local function IsAccessible(value)
     return ok and not issecretvalue(accessible) and accessible == true
 end
 
-local NPA_VERSION = "v12.1.21"
+local NPA_VERSION = "v12.1.22"
 
 -- Shared Nem diagnostics logger, nil until PLAYER_LOGIN registers this addon as a source.
 local NPADiag
@@ -1004,7 +1004,8 @@ end
 
 function NPA.RepairSavedVariables(store, charKey, defaultName)
     store = type(store) == "table" and store or {}
-    charKey = type(charKey) == "string" and charKey or "Player - Realm"
+    -- A nil charKey is an UNKNOWN identity: repair the store without binding it.
+    if type(charKey) ~= "string" then charKey = nil end
     defaultName = ValidProfileName(defaultName) and defaultName or "Default"
     local rawProfiles = type(store.profiles) == "table" and store.profiles or {}
     local rawKeys = type(store.profileKeys) == "table" and store.profileKeys or {}
@@ -1077,11 +1078,14 @@ function NPA.RepairSavedVariables(store, charKey, defaultName)
         profiles[defaultName] = {}
         MergeDefaults(profiles[defaultName], CORE_DEFAULTS)
     end
-    local requested = rawKeys[charKey]
+    local requested = charKey and rawKeys[charKey]
     if ValidProfileName(requested) then RecoverProfile(requested) end
     for name in pairs(rawProfiles) do RecoverProfile(name) end
-    local activeName = ValidProfileName(requested) and profiles[requested] and requested or defaultName
-    local profileKeys = { [charKey] = activeName }
+    local profileKeys = {}
+    if charKey then
+        local activeName = ValidProfileName(requested) and profiles[requested] and requested or defaultName
+        profileKeys[charKey] = activeName
+    end
     for key, name in pairs(rawKeys) do
         if key ~= charKey and type(key) == "string" and #key <= PROFILE_MAX_STRING and not key:find("%z")
            and ValidProfileName(name) and profiles[name] then profileKeys[key] = name end
@@ -2293,7 +2297,7 @@ local function MaybeFireDisplayCue(newIdx)
     local alert = mod and mod.alerts[newIdx]
     if not alert or alert.noSound then return end
     if not pendingCue or pendingCue.index ~= newIdx or pendingCue.module ~= mod
-        or pendingCue.db ~= NPA.db then
+        or pendingCue.db ~= NPA.db or pendingCue.generation ~= coreState.cueGeneration then
         NPA.CancelDeferred("cue")
         pendingCue = { index = newIdx, key = alert.key, module = mod, db = NPA.db,
             generation = coreState.cueGeneration }
@@ -2673,15 +2677,19 @@ end
 
 local function StartLiveSpecRefresh(allowTeardownOnUnknown)
     local key, mod, liveSpecID = FindActiveModule(false)
+    local activated = false
     if not liveSpecID then
         if allowTeardownOnUnknown then DeactivateCurrentModule() end
     elseif key and mod then
-        if key ~= NPA.activeModuleKey then ActivateModule(key, mod) end
+        if key ~= NPA.activeModuleKey then
+            ActivateModule(key, mod)
+            activated = true
+        end
     else
         DeactivateCurrentModule()
     end
     if NPA.RefreshOptions then NPA.RefreshOptions(false) end
-    ScheduleEvaluate()
+    if not activated then ScheduleEvaluate() end
 end
 
 -- ============================================================
@@ -2775,8 +2783,13 @@ local function RegionalNames()
     return enabled
 end
 
+local UNRESOLVED_CHAR_KEY = "<unresolved>"
+local identityUnresolved = false
+
+-- Returns charKey, regionalFirst, isRegionalTwoName. charKey is nil while the
+-- identity is UNKNOWN; "Name - Realm" is used only when regional names are off.
 local function ResolveCharKey()
-    if RegionalNames() == true then
+    if RegionalNames() ~= false then
         local rawFirst, rawSurname = SafeIdentityCall(_G.UnitNameUnmodified, "player")
         local first, surname = Plain(rawFirst), Plain(rawSurname)
         if not first or not surname then
@@ -2792,7 +2805,7 @@ local function ResolveCharKey()
         if first and surname then
             return first .. " " .. surname, first, true
         end
-        return (first or "?") .. " - " .. (PlainOrEmpty((SafeIdentityCall(GetRealmName))) or ""), first, false
+        return nil, first, false
     end
     local name = Plain((SafeIdentityCall(_G.UnitNameUnmodified, "player")))
         or Plain((SafeIdentityCall(UnitName, "player")))
@@ -2801,11 +2814,12 @@ local function ResolveCharKey()
     return name .. " - " .. realm, nil, false
 end
 NPA.ResolveCharKey = ResolveCharKey
+NPA.UNRESOLVED_CHAR_KEY = UNRESOLVED_CHAR_KEY
 
 local function IsMigratableProfile(sv, name)
     if not ValidProfileName(name) then return false end
     if type(sv.profiles) == "table" then
-        return sv.profiles[name] ~= nil
+        return type(sv.profiles[name]) == "table"
     end
     return true
 end
@@ -2815,25 +2829,47 @@ local function MigrateRegionalProfileKey(sv, newKey, first)
     if type(newKey) ~= "string" or newKey == "" or type(first) ~= "string" or first == "" then return end
     if sv.profileKeys[newKey] ~= nil then return end
 
+    -- Legacy keys carry only the first name. Once another two-name character
+    -- with that first name is bound, any legacy key could be either one's.
+    local sibling = first .. " "
+    for key in pairs(sv.profileKeys) do
+        if type(key) == "string" and key ~= newKey and key:sub(1, #sibling) == sibling
+            and not key:find(" - ", 1, true) then
+            return
+        end
+    end
+
+    -- A legacy key adopted once is tagged with its new owner and never adopted again.
+    local claims = type(sv.regionalLegacyClaims) == "table" and sv.regionalLegacyClaims or nil
+    local function Adopt(legacyKey, profileName)
+        if not claims then
+            claims = {}
+            sv.regionalLegacyClaims = claims
+        end
+        claims[legacyKey] = newKey
+        sv.profileKeys[newKey] = profileName
+    end
+
     local blankKey = first .. " - "
     local blankProfile = sv.profileKeys[blankKey]
-    if IsMigratableProfile(sv, blankProfile) then
-        sv.profileKeys[newKey] = blankProfile
+    if not (claims and claims[blankKey]) and IsMigratableProfile(sv, blankProfile) then
+        Adopt(blankKey, blankProfile)
         return
     end
 
     local escapedFirst = first:gsub("([%(%)%.%%%+%-%*%?%[%]%^%$])", "%%%1")
     local legacyPattern = "^" .. escapedFirst .. " %- .+"
-    local matchCount, matchedProfile = 0, nil
+    local matchCount, matchedKey, matchedProfile = 0, nil, nil
     for key, profileName in pairs(sv.profileKeys) do
-        if type(key) == "string" and key:match(legacyPattern) and IsMigratableProfile(sv, profileName) then
+        if type(key) == "string" and key:match(legacyPattern) and not (claims and claims[key])
+            and IsMigratableProfile(sv, profileName) then
             matchCount = matchCount + 1
-            matchedProfile = profileName
+            matchedKey, matchedProfile = key, profileName
             if matchCount > 1 then return end
         end
     end
     if matchCount == 1 then
-        sv.profileKeys[newKey] = matchedProfile
+        Adopt(matchedKey, matchedProfile)
     end
 end
 NPA.MigrateRegionalProfileKey = MigrateRegionalProfileKey
@@ -2858,11 +2894,19 @@ function NPA:InitDatabase()
     end
     sv = NPA.RepairSavedVariables(sv, charKey, "Default")
     NemPetAlertsSV = sv
+    identityUnresolved = (charKey == nil)
     local UI = ns.UI
     local db
     if UI and UI.MakeProfileDB then
         UI.RestoreGothamFont(sv)
-        self.profiles = UI.MakeProfileDB(sv, charKey, "Default")
+        local profileStore = sv
+        local bindKey = charKey
+        if not bindKey then
+            -- Session-only key map so an unresolved identity never persists a guessed key.
+            profileStore = { profiles = sv.profiles, profileKeys = {} }
+            bindKey = UNRESOLVED_CHAR_KEY
+        end
+        self.profiles = UI.MakeProfileDB(profileStore, bindKey, "Default")
         db = self.profiles:ActiveTable()
     else
         sv.profiles.Default = sv.profiles.Default or {}
@@ -3191,7 +3235,6 @@ function NPA:InitCommands()
 
         if input == "on" then
             self.db.enabled = true
-            RefreshHealthPresentation()
             Evaluate()
             if NPA.RefreshOptions then NPA.RefreshOptions() end
             Msg(string_format(L["Addon %s."], ColorText("ff00ff41", L["enabled"])))
@@ -3232,7 +3275,6 @@ function NPA:InitCommands()
                 Msg(string_format(L["Addon %s."], ColorText("ffff4040", L["disabled"])))
             else
                 self.db.enabled = true
-                RefreshHealthPresentation()
                 Msg(string_format(L["Addon %s."], ColorText("ff00ff41", L["enabled"])))
             end
             Evaluate()
@@ -3597,7 +3639,6 @@ function NPA:RestoreDefaults()
     if coreState.testTicker then coreState.testTicker:Cancel(); coreState.testTicker = nil end
     if NPA.ResetNotAttackingState then NPA.ResetNotAttackingState() end
     if NPA.ResetHealthCurve then NPA.ResetHealthCurve() end
-    RefreshHealthPresentation()
     ApplyFlashStyle()
     ApplyDisplaySettings()
     Evaluate()
@@ -3756,8 +3797,6 @@ function NPA:BuildOptionsPanel()
             coreState.testMode = false
             if coreState.testTicker then coreState.testTicker:Cancel(); coreState.testTicker = nil end
             if NPA.testBtn then NPA.testBtn:SetText(L["Test"]) end
-        else
-            RefreshHealthPresentation()
         end
         Evaluate()
         UpdatePreview()
@@ -3981,7 +4020,7 @@ function NPA:BuildOptionsPanel()
     -- M9 / P1: Full-width 4-column horizontal priority legend strips with 16px card margins
     local prioCard = panel:Card(audContent, {
         title    = L["Voice Queue Priority Reference"],
-        subtitle = L["Higher preempts lower · Generic SFX bypass queue"],
+        subtitle = L["Higher priority plays first · All sounds share queue pacing"],
     })
     prioCard:SetPoint("TOPLEFT", audCard, "BOTTOMLEFT", 0, -10)
     prioCard:SetPoint("TOPRIGHT", audCard, "BOTTOMRIGHT", 0, -10)
@@ -3992,7 +4031,7 @@ function NPA:BuildOptionsPanel()
     pb:SetPoint("BOTTOMRIGHT", prioCard, "BOTTOMRIGHT", -16, prioCard.bottomPadding or 14)
 
     local TIERS = {
-        { name = "CRITICAL (4)", desc = L["Preempts all"],    bar = { 0.94, 0.35, 0.35 }, title = { 1.0,  0.54, 0.54 } },
+        { name = "CRITICAL (4)", desc = L["Highest priority"], bar = { 0.94, 0.35, 0.35 }, title = { 1.0,  0.54, 0.54 } },
         { name = "HIGH (3)",     desc = L["Urgent / CC"],     bar = { 0.96, 0.68, 0.28 }, title = { 1.0,  0.76, 0.42 } },
         { name = "NORMAL (2)",   desc = L["Standard alerts"], bar = { 0.72, 0.78, 0.88 }, title = { 0.88, 0.91, 0.96 } },
         { name = "LOW (1)",      desc = L["Maintenance"],     bar = { 0.44, 0.50, 0.60 }, title = { 0.58, 0.64, 0.72 } },
@@ -4922,7 +4961,7 @@ local function WriteDiagnosticSnapshot(diag)
 end
 
 function NPA:OnLogin()
-    if not self.db then self:InitDatabase() end
+    if not self.db or identityUnresolved then self:InitDatabase() end
     activeClass = GetActiveClass()
 
     -- Published on NPA so spec modules can log through the same source tag.
@@ -5042,6 +5081,7 @@ NPA:SetScript("OnEvent", function(self, event, ...)
     if not db or not db.enabled then Evaluate(); return end
 
     if event == "PLAYER_DEAD" or event == "PLAYER_LOGOUT" then
+        coreState.liveAlerts = false
         NPA.CancelDeferred()
         NPA.ResetNotAttackingState()
         NPA.ResetCheckState()
@@ -5049,6 +5089,7 @@ NPA:SetScript("OnEvent", function(self, event, ...)
         _voiceStopCurrent()
         if mod and mod.ClearAllState then SafeCall("ClearAllState", mod.ClearAllState, mod) end
         SetDisplaySlot(nil)
+        if NPA.PetCC and SafeCall("PetCC", NPA.PetCC.Sync) then NPA._errors.PetCC = nil end
         return
     end
 
@@ -5115,7 +5156,7 @@ end)
 NPA:RegisterEvent("ADDON_LOADED")
 NPA:RegisterEvent("PLAYER_LOGIN")
 NPA:RegisterEvent("PLAYER_ENTERING_WORLD")
-NPA:RegisterEvent("PLAYER_SPECIALIZATION_CHANGED")
+NPA:RegisterUnitEvent("PLAYER_SPECIALIZATION_CHANGED", "player")
 NPA:RegisterEvent("ACTIVE_PLAYER_SPECIALIZATION_CHANGED")
 NPA:RegisterEvent("PLAYER_TALENT_UPDATE")
 NPA:RegisterEvent("TRAIT_CONFIG_UPDATED")

@@ -51,18 +51,18 @@ local DeathKnightUnholy = {
     healPetAlertIndex = 3,
 
     extraEvents = {
-        "UNIT_PET",
-        "UNIT_AURA",
-        "UNIT_FLAGS",
         "PLAYER_MOUNT_DISPLAY_CHANGED",
-        "UNIT_ENTERED_VEHICLE",
-        "UNIT_EXITED_VEHICLE",
         "PET_BAR_UPDATE",
         "PET_BAR_UPDATE_USABLE",
         "PET_UI_UPDATE",
     },
 
     extraUnitEvents = {
+        { "UNIT_PET", "player" },
+        { "UNIT_AURA", "player", "pet" },
+        { "UNIT_FLAGS", "player", "pet" },
+        { "UNIT_ENTERED_VEHICLE", "player" },
+        { "UNIT_EXITED_VEHICLE", "player" },
         { "UNIT_HEALTH", "pet" },
         { "UNIT_MAXHEALTH", "pet" },
     },

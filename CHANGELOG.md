@@ -2,6 +2,24 @@
 
 ---
 
+## v12.1.22 — December 19, 2026
+
+### Reliability & Combat Stability
+
+- **Immediate teardown on death and logout.** `PLAYER_DEAD` and `PLAYER_LOGOUT` now clear active pet alerts and disarm **Pet In CC** right away, so warnings and aura sounds do not linger until the next unit-flag update.
+- **Scoped unit events across all Retail and WoW Forever specs.** Core specialization tracking and all Retail and WoW Forever pet spec modules now filter `UNIT_PET`, `UNIT_AURA`, `UNIT_FLAGS`, `UNIT_ENTERED_VEHICLE`, `UNIT_EXITED_VEHICLE`, and `PLAYER_SPECIALIZATION_CHANGED` to `player` and `pet` via `RegisterUnitEvent`, cutting unnecessary group and raid event traffic.
+- **Cleaner deferred audio cues and spec switching.** Deferred display cues now discard stale cue generations on profile or state resets, and spec activation avoids redundant re-evaluation passes.
+- **Hardened shared diagnostics.** Upgraded `NemDiagnostics` (v3 rev 2) with secret-value and accessibility guards, safe log formatting, hardened character identity tracking, and revision-aware singleton upgrades across the Nem suite.
+
+### Profiles & WoW Forever
+
+- **Hardened regional two-name character identity.** Unresolved regional character identities now stay session-only instead of saving a placeholder profile key, and automatically re-resolve on login.
+- **One-time legacy profile migration.** Legacy profile keys adopted during regional two-name migration are now claimed once per character so another character sharing the same first name cannot overwrite or reuse them.
+
+### Options Panel & Localization
+
+- **Updated Audio priority legend across all 11 locales.** Updated the **Voice Queue Priority Reference** subtitle and **CRITICAL (4)** tier label across English and all 10 translated locales to accurately reflect shared audio queue pacing.
+
 ## v12.1.21 — December 14, 2026
 
 ### Localization — Complete 10-Language Options Panel
