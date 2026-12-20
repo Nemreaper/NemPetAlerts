@@ -5,17 +5,55 @@ local Check          = NPA.Check
 
 -- Spec Constants
 local SPEC_ID = 252
+local SPELL_RAISE_DEAD = 46584 -- 30s CD on Unholy (spec 252)
 
 -- State
-local state = {}
+local state = {
+    raiseDeadDeferDeadline = nil,
+}
+
+local function IsRaiseDeadOnCooldown()
+    local cSpell = rawget(_G, "C_Spell")
+    local getCD = type(cSpell) == "table" and cSpell.GetSpellCooldown
+    if type(getCD) ~= "function" then return false, nil end
+    local ok, info = pcall(getCD, SPELL_RAISE_DEAD)
+    if not ok or NPA.issecretvalue(info) or type(info) ~= "table" then return false, nil end
+    local startTime, duration = info.startTime, info.duration
+    if NPA.issecretvalue(startTime) or NPA.issecretvalue(duration)
+        or type(startTime) ~= "number" or type(duration) ~= "number"
+        or startTime ~= startTime or duration ~= duration then
+        return false, nil
+    end
+    if startTime <= 0 or duration <= 2 then return false, nil end
+    local remaining = (startTime + duration) - GetTime()
+    if remaining > 0 then
+        return true, remaining
+    end
+    return false, nil
+end
+
+local function SyncRaiseDeadDefer(remaining)
+    local delay = remaining + 0.05
+    local targetDeadline = GetTime() + delay
+    if NPA.HasDeferred("raise-dead-cd") and state.raiseDeadDeferDeadline
+        and math.abs(targetDeadline - state.raiseDeadDeferDeadline) < 0.1 then
+        return false
+    end
+    state.raiseDeadDeferDeadline = targetDeadline
+    NPA.Defer("raise-dead-cd", delay, function()
+        state.raiseDeadDeferDeadline = nil
+        NPA.Evaluate()
+    end)
+    return true
+end
 
 -- Alert Definitions
 local ALERTS = {
-    { key = "noPet",           label = "Raise Ghoul",         text = "* RAISE GHOUL *",            defaultColor = { r=0.9098, g=0.4118, b=0.0    }, yOffset =   0, defaultSound = "Death Knight: Raise Ghoul",          soundLabel = "Raise Ghoul",          priority = NPA.VOICE_PRIO_CRITICAL },
-    { key = "petInCC",    label = "Ghoul In CC",          text = "* GHOUL IN CC *",           defaultColor = { r=0.2824, g=0.6549, b=1.0    }, yOffset = -75, defaultSound = "Death Knight: Ghoul in CC",          soundLabel = "Ghoul CC",             priority = NPA.VOICE_PRIO_HIGH },
-    { key = "healPet",         label = "Heal Ghoul",           text = "* HEAL GHOUL *",            defaultColor = { r=0.1882, g=1.0,    b=0.3098 }, yOffset =  25,                                                                                                          noSound = true },
-    { key = "petPassive",      label = "Ghoul On Passive",     text = "* GHOUL ON PASSIVE *",      defaultColor = { r=1.0,    g=0.5843, b=0.1333 }, yOffset = -25, defaultSound = "Death Knight: Ghoul on Passive",     soundLabel = "Ghoul On Passive",     priority = NPA.VOICE_PRIO_NORMAL },
-    { key = "petNotAttacking", label = "Ghoul Not Attacking",  text = "* GHOUL NOT ATTACKING *",   defaultColor = { r=1.0,    g=0.8588, b=0.0    }, yOffset = -50, defaultSound = "Death Knight: Ghoul Not Attacking",  soundLabel = "Ghoul Not Attacking",  priority = NPA.VOICE_PRIO_HIGH },
+    { key = "noPet",           label = "Raise Ghoul",         text = "* RAISE GHOUL *",            defaultColor = { r=0.9098, g=0.4118, b=0.0    }, yOffset =  28, defaultSound = "Death Knight: Raise Ghoul",          soundLabel = "Raise Ghoul",          priority = NPA.VOICE_PRIO_CRITICAL },
+    { key = "petInCC",    label = "Ghoul In CC",          text = "* GHOUL IN CC *",           defaultColor = { r=0.2824, g=0.6549, b=1.0    }, yOffset = -56, defaultSound = "Death Knight: Ghoul in CC",          soundLabel = "Ghoul CC",             priority = NPA.VOICE_PRIO_CRITICAL },
+    { key = "healPet",         label = "Heal Ghoul",           text = "* HEAL GHOUL *",            defaultColor = { r=0.1882, g=1.0,    b=0.3098 }, yOffset =  56,                                                                                                          noSound = true },
+    { key = "petPassive",      label = "Ghoul On Passive",     text = "* GHOUL ON PASSIVE *",      defaultColor = { r=1.0,    g=0.5843, b=0.1333 }, yOffset =   0, defaultSound = "Death Knight: Ghoul on Passive",     soundLabel = "Ghoul On Passive",     priority = NPA.VOICE_PRIO_LOW },
+    { key = "petNotAttacking", label = "Ghoul Not Attacking",  text = "* GHOUL NOT ATTACKING *",   defaultColor = { r=1.0,    g=0.8588, b=0.0    }, yOffset = -28, defaultSound = "Death Knight: Ghoul Not Attacking",  soundLabel = "Ghoul Not Attacking",  priority = NPA.VOICE_PRIO_HIGH },
 }
 
 -- Test Slots
@@ -29,7 +67,7 @@ local DEFAULTS = {
     petInCCEnabled         = true,
     petInCCSoundEnabled    = true,
     petInCCSoundName       = "Death Knight: Ghoul in CC",
-    healPetEnabled              = true,
+    healPetEnabled              = false,
     petPassiveEnabled           = true,
     petPassiveSoundEnabled      = true,
     petPassiveSoundName         = "Death Knight: Ghoul on Passive",
@@ -55,6 +93,7 @@ local DeathKnightUnholy = {
         "PET_BAR_UPDATE",
         "PET_BAR_UPDATE_USABLE",
         "PET_UI_UPDATE",
+        "SPELL_UPDATE_COOLDOWN",
     },
 
     extraUnitEvents = {
@@ -85,21 +124,32 @@ end
 
 -- ClearAllState
 function DeathKnightUnholy:ClearAllState()
+    state.raiseDeadDeferDeadline = nil
+    NPA.CancelDeferred("raise-dead-cd")
     NPA.ResetNotAttackingState()
 end
 
 -- GetHighestPriorityAlert
 function DeathKnightUnholy:GetHighestPriorityAlert(db)
     if NPA.PetExists() then
+        state.raiseDeadDeferDeadline = nil
+        NPA.CancelDeferred("raise-dead-cd")
         -- Every check is isolated: one that errors stays unknown for its own alert
         -- only, and the chain below it still runs. Order and priority are unchanged.
         if Check("petInCC",         db.petInCCEnabled,         NPA.PetIsCC)         then return 2 end
-        if Check("petPassive",      db.petPassiveEnabled,      NPA.PetIsPassive)    then return 4 end
         if Check("petNotAttacking", db.petNotAttackingEnabled, NPA.PetNotAttacking) then return 5 end
+        if Check("petPassive",      db.petPassiveEnabled,      NPA.PetIsPassive)    then return 4 end
         if Check("healPet",         db.healPetEnabled,         NPA.PetNeedsHealing) then return 3 end
         return nil
     else
         if db.noPetEnabled and not NPA.ShouldSuppressNoPet() then
+            local onCD, remaining = IsRaiseDeadOnCooldown()
+            if onCD then
+                SyncRaiseDeadDefer(remaining)
+                return nil
+            end
+            state.raiseDeadDeferDeadline = nil
+            NPA.CancelDeferred("raise-dead-cd")
             return 1
         end
         return nil
@@ -108,6 +158,21 @@ end
 
 -- OnEvent
 function DeathKnightUnholy:OnEvent(db, event, ...)
+    if event == "SPELL_UPDATE_COOLDOWN" then
+        if NPA.PetExists() == true then return true end
+        local onCD, remaining = IsRaiseDeadOnCooldown()
+        if onCD then
+            SyncRaiseDeadDefer(remaining)
+            return true
+        end
+        if state.raiseDeadDeferDeadline then
+            state.raiseDeadDeferDeadline = nil
+            NPA.CancelDeferred("raise-dead-cd")
+        end
+        NPA.Evaluate()
+        return true
+    end
+
     if event == "UNIT_PET" then
         local unit = ...
         if unit == "player" then

@@ -12,42 +12,69 @@ if type(NPA) ~= "table" or type(ns) ~= "table" then return end
 local MEDIA = "Interface\\AddOns\\" .. tostring(addonName) .. "\\Forever\\Media\\"
 
 -- Stable sound name, file stem. English is <stem>.ogg; a locale is <locale>\<stem>_<locale>.ogg.
--- A locale missing from DURATIONS (zhTW) plays the English file.
+-- A locale missing from DURATIONS falls back to the English file.
 local CUE_LIST = {
     { "Hunter: Feed Pet", "hunter_feed_pet" },
+    { "Hunter: Low Ammo", "hunter_low_ammo" },
+    { "Warlock: Low Soul Shards", "warlock_low_soul_shards" },
 }
 
 -- Seconds, measured from the shipped files.
 local DURATIONS = {
     enUS = {
         hunter_feed_pet = 0.802,
+        hunter_low_ammo = 0.706,
+        warlock_low_soul_shards = 1.032,
     },
     deDE = {
         hunter_feed_pet = 1.018,
+        hunter_low_ammo = 1.114,
+        warlock_low_soul_shards = 1.308,
     },
     esES = {
         hunter_feed_pet = 1.263,
+        hunter_low_ammo = 0.835,
+        warlock_low_soul_shards = 1.368,
     },
     esMX = {
         hunter_feed_pet = 1.168,
+        hunter_low_ammo = 0.835,
+        warlock_low_soul_shards = 1.368,
     },
     frFR = {
         hunter_feed_pet = 1.112,
+        hunter_low_ammo = 0.975,
+        warlock_low_soul_shards = 1.148,
     },
     itIT = {
         hunter_feed_pet = 1.123,
+        hunter_low_ammo = 0.980,
+        warlock_low_soul_shards = 1.173,
     },
     koKR = {
         hunter_feed_pet = 1.106,
+        hunter_low_ammo = 0.687,
+        warlock_low_soul_shards = 1.105,
     },
     ptBR = {
         hunter_feed_pet = 1.198,
+        hunter_low_ammo = 0.971,
+        warlock_low_soul_shards = 1.532,
     },
     ruRU = {
         hunter_feed_pet = 1.004,
+        hunter_low_ammo = 1.035,
+        warlock_low_soul_shards = 1.258,
     },
     zhCN = {
         hunter_feed_pet = 1.128,
+        hunter_low_ammo = 0.683,
+        warlock_low_soul_shards = 1.147,
+    },
+    zhTW = {
+        hunter_feed_pet = 1.199,
+        hunter_low_ammo = 1.021,
+        warlock_low_soul_shards = 1.317,
     },
 }
 

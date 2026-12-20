@@ -10,8 +10,6 @@ local VOICE_CLIP_DURATIONS = ns.VoiceDurations or {}
 -- ============================================================
 local pairs, ipairs           = pairs, ipairs
 local math_floor, math_max    = math.floor, math.max
-local math_sin                = math.sin
-local math_pi                 = math.pi
 local string_format           = string.format
 local CreateFrame             = CreateFrame
 local C_UnitAuras             = C_UnitAuras
@@ -26,7 +24,7 @@ local function IsAccessible(value)
     return ok and not issecretvalue(accessible) and accessible == true
 end
 
-local NPA_VERSION = "v12.1.22"
+local NPA_VERSION = "v12.1.23"
 
 -- Shared Nem diagnostics logger, nil until PLAYER_LOGIN registers this addon as a source.
 local NPADiag
@@ -649,7 +647,7 @@ local CORE_DEFAULTS = {
     fontName         = DEFAULT_FONT_NAME,
     fontOutline      = "OUTLINE",
     x                = 0,
-    y                = 140, -- Shared with DPS; collapsed offsets select each addon's row.
+    y                = 265, -- Clear of DPS (115) and Tank/Healer (180); rows span +50..-75 (315..190).
     point            = "CENTER",
     relativePoint    = "CENTER",
     relativeTo       = "UIParent",
@@ -662,7 +660,7 @@ local CORE_DEFAULTS = {
     -- Suppress live alerts while resting (in cities/inns). Turning this off
     -- allows live alerts in town, e.g. on city training dummies.
     disableInTown    = true,
-    ver              = 8,
+    ver              = 9,
 }
 
 -- Saved per-alert Y offsets are clamped to this on entry. The display frame is
@@ -823,6 +821,7 @@ function NPA.SanitizeImportedProfile(input)
             if not IsFiniteProfileNumber(value) then return false end
             if key == "fontSize" and (value < 1 or value > 100 or value ~= math_floor(value)) then return false end
             if key == "healPetThreshold" and (value < 1 or value > 99) then return false end
+            if key == "feedPetThreshold" and (value ~= 1 and value ~= 2) then return false end
             if key == "ver" and (value < 0 or value > CORE_DEFAULTS.ver or value ~= math_floor(value)) then return false end
         elseif expected == "string" then
             if #value > PROFILE_MAX_STRING or value:find("%z") then return false end
@@ -1190,39 +1189,11 @@ local function _voiceStopCurrent()
     return "stopped"
 end
 
--- Optional DPS contract: only our owned gameplay handle is ever stopped. Retain
--- accepted-episode and recent-start history; do not invent automatic resumption.
-function NPA:YieldManagedVoiceToDPSV1()
-    return _voiceStopCurrent()
-end
+local GetPendingVoicePriority
 
 local function SafeFiniteNumber(value)
     return IsAccessible(value) and type(value) == "number"
         and value == value and value > -math.huge and value < math.huge
-end
-
-local peerReservation
-local function DPSVoiceDeadline(now)
-    local peer = rawget(_G, "NemDPSAlerts")
-    if not IsAccessible(peer) or type(peer) ~= "table" then return nil end
-    local method = rawget(peer, "GetManagedVoiceStateV1")
-    if not IsAccessible(method) or type(method) ~= "function" then return nil end
-    local ok, state = pcall(method, peer)
-    if not ok or not IsAccessible(state) or type(state) ~= "table"
-        or getmetatable(state) ~= nil then return nil end
-    local major, active = rawget(state, "apiMajor"), rawget(state, "active")
-    local deadline, generation = rawget(state, "busyUntil"), rawget(state, "generation")
-    if not SafeFiniteNumber(major) or major ~= 1
-        or not IsAccessible(active) or type(active) ~= "boolean"
-        or not SafeFiniteNumber(deadline) or not SafeFiniteNumber(generation)
-        or generation % 1 ~= 0 then return nil end
-    if not peerReservation or peerReservation.owner ~= peer or peerReservation.generation ~= generation then
-        peerReservation = { owner = peer, generation = generation, deadline = deadline }
-    end
-    -- A repeated snapshot cannot move its own deadline and turn the audio wake
-    -- into a discovery loop. Only a new accepted peer generation owns a new interval.
-    deadline = math.min(deadline, peerReservation.deadline)
-    if active and deadline > now then return deadline end
 end
 
 local function _voiceTick()
@@ -1233,18 +1204,159 @@ local function _voiceTick()
     end
 end
 
+-- Optional, versioned, dynamically queried by sibling addons. Expose no mutable ownership.
+function NPA:GetManagedVoiceStateV1()
+    local now = GetTime()
+    _voiceTick()
+    local expectedEnd = SafeFiniteNumber(voice.expectedEnd) and voice.expectedEnd or 0
+    local active = expectedEnd > now
+    local activePriority = (active and SafeFiniteNumber(voice.priority)) and voice.priority or 0
+    local pendingPriority = GetPendingVoicePriority and GetPendingVoicePriority() or 0
+    return {
+        apiMajor        = 1,
+        active          = active,
+        busyUntil       = expectedEnd,
+        generation      = voice.generation,
+        priority        = activePriority,
+        pendingPriority = pendingPriority,
+        addonKey        = "pet",
+    }
+end
+
+-- Optional DPS contract: only our owned gameplay handle is ever stopped. Retain
+-- accepted-episode and recent-start history; do not invent automatic resumption.
+-- CRITICAL (4) Pet clips are never interrupted by DPS cues.
+function NPA:YieldManagedVoiceToDPSV1(dpsPriority)
+    local now = GetTime()
+    _voiceTick()
+    local active = now < (voice.expectedEnd or 0)
+    local activePriority = active and (voice.priority or 0) or 0
+    if dpsPriority == nil then
+        if active and activePriority >= VOICE_PRIO_CRITICAL then
+            return false
+        end
+        return _voiceStopCurrent()
+    end
+    if not active then
+        return false, "idle"
+    end
+    if not SafeFiniteNumber(dpsPriority) then
+        return false, "invalid-priority"
+    end
+    if activePriority >= VOICE_PRIO_CRITICAL then
+        return false, "protected"
+    end
+    if dpsPriority <= activePriority then
+        return false, "lower-priority"
+    end
+    local status = _voiceStopCurrent()
+    return status == "stopped", status
+end
+
+local VOICE_PEERS = {
+    { global = "NemTankAlerts",   addonKey = "tank",   displayName = "Tank",   precedence = 3 },
+    { global = "NemHealerAlerts", addonKey = "healer", displayName = "Healer", precedence = 2 },
+    { global = "NemDPSAlerts",    addonKey = "dps",    displayName = "DPS",    precedence = 1 },
+}
+local SELF_VOICE_PRECEDENCE = 4 -- Pet (4) > Tank (3) > Healer (2) > DPS (1)
+local PENDING_TIEBREAK_YIELD_SECONDS = 0.15
+local PEER_VOICE_MAX_DEFER = 10.0
+local PEER_PENDING_MAX_RETRIES = 2
+local peerReservations = {}
+local peerPendingYields = {}
+
+local function PeerVoiceDeadline(now, myPriority)
+    local prio = SafeFiniteNumber(myPriority) and myPriority or VOICE_PRIO_NORMAL
+    local maxDeadline
+    local pendingYieldUntil
+    for _, peerInfo in ipairs(VOICE_PEERS) do
+        local peer = rawget(_G, peerInfo.global)
+        if IsAccessible(peer) and type(peer) == "table" then
+            local method = rawget(peer, "GetManagedVoiceStateV1")
+            if IsAccessible(method) and type(method) == "function" then
+                local ok, state = pcall(method, peer)
+                if ok and IsAccessible(state) and type(state) == "table"
+                    and getmetatable(state) == nil then
+                    local major, active = rawget(state, "apiMajor"), rawget(state, "active")
+                    local deadline, generation = rawget(state, "busyUntil"), rawget(state, "generation")
+                    if SafeFiniteNumber(major) and major == 1
+                        and IsAccessible(active) and type(active) == "boolean"
+                        and SafeFiniteNumber(deadline) and SafeFiniteNumber(generation)
+                        and generation % 1 == 0 then
+                        local clampedDeadline = math.min(deadline, now + PEER_VOICE_MAX_DEFER)
+                        local res = peerReservations[peerInfo.global]
+                        if not res or res.owner ~= peer or res.generation ~= generation then
+                            res = { owner = peer, generation = generation, deadline = clampedDeadline }
+                            peerReservations[peerInfo.global] = res
+                        end
+                        -- A repeated snapshot cannot move its own deadline and turn the audio wake
+                        -- into a discovery loop. Only a new accepted peer generation owns a new interval.
+                        deadline = math.min(clampedDeadline, res.deadline)
+                        if active and deadline > now then
+                            if not maxDeadline or deadline > maxDeadline then
+                                maxDeadline = deadline
+                            end
+                        else
+                            local peerPending = rawget(state, "pendingPriority")
+                            if SafeFiniteNumber(peerPending) and peerPending > 0
+                                and (peerPending > prio
+                                    or (peerPending == prio and peerInfo.precedence > SELF_VOICE_PRECEDENCE)) then
+                                local yieldRec = peerPendingYields[peerInfo.global]
+                                if not yieldRec or yieldRec.owner ~= peer
+                                    or yieldRec.generation ~= generation then
+                                    yieldRec = {
+                                        owner = peer,
+                                        generation = generation,
+                                        untilTime = now + PENDING_TIEBREAK_YIELD_SECONDS,
+                                        retries = 0,
+                                    }
+                                    peerPendingYields[peerInfo.global] = yieldRec
+                                end
+                                if now < yieldRec.untilTime and yieldRec.retries < PEER_PENDING_MAX_RETRIES then
+                                    yieldRec.retries = yieldRec.retries + 1
+                                    if not pendingYieldUntil or yieldRec.untilTime > pendingYieldUntil then
+                                        pendingYieldUntil = yieldRec.untilTime
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return maxDeadline or pendingYieldUntil
+end
+
 local function _voiceTryPlay(path, alertKey, priority, isCurrent)
     local now = GetTime()
     _voiceTick()
     local generation = voice.generation
-    local peerDeadline = DPSVoiceDeadline(now)
+    local peerDeadline = PeerVoiceDeadline(now, priority)
     -- The optional peer can synchronously retire/replace this caller's intent.
     -- Validate after the callback, before deadline arithmetic or a physical start.
     if voice.generation ~= generation or not isCurrent() then return false end
     now = GetTime()
     local last = voice.perAlertLast[alertKey]
-    local deadline = math_max(voice.expectedEnd, (voice.lastStart or -math.huge) + 2.0,
-        last and last + VOICE_COOLDOWN_SECONDS or 0, peerDeadline or 0)
+    local sameAlertDeadline = last and (last + VOICE_COOLDOWN_SECONDS) or 0
+    local activeNow = now < (voice.expectedEnd or 0)
+    local incomingPrio = SafeFiniteNumber(priority) and priority or VOICE_PRIO_NORMAL
+    local activePrio = SafeFiniteNumber(voice.priority) and voice.priority or 0
+    local lastPrio = SafeFiniteNumber(voice.lastPriority) and voice.lastPriority or 0
+    local peerClear = (not peerDeadline) or (now >= peerDeadline)
+    local preempted = false
+    if activeNow and incomingPrio > activePrio and now >= sameAlertDeadline and peerClear then
+        local stopStatus = _voiceStopCurrent()
+        if not isCurrent() then return false end
+        if stopStatus == "stopped" or stopStatus == "idle" then
+            preempted = true
+            now = GetTime()
+        end
+    elseif not activeNow and incomingPrio > lastPrio and now >= sameAlertDeadline and peerClear then
+        preempted = true
+    end
+    local pacingDeadline = preempted and 0 or ((voice.lastStart or -math.huge) + 2.0)
+    local deadline = math_max(voice.expectedEnd, pacingDeadline, sameAlertDeadline, peerDeadline or 0)
     if now < deadline then return false, deadline end
     if type(path) ~= "string" or path == "" then return false end
 
@@ -1252,7 +1364,8 @@ local function _voiceTryPlay(path, alertKey, priority, isCurrent)
     if not ok or not IsAccessible(willPlay) or willPlay ~= true then return false end
     voice.generation = voice.generation + 1
     voice.handle = SafeFiniteNumber(handle) and handle > 0 and handle % 1 == 0 and handle or nil
-    voice.priority = priority
+    voice.priority = incomingPrio
+    voice.lastPriority = incomingPrio
     voice.expectedEnd = now + GetVoiceClipDuration(path)
     voice.lastStart = now
     voice.perAlertLast[alertKey] = now
@@ -1459,6 +1572,16 @@ function NPA.PetIsPassive()
     local alive, combat = NPA.PetAlive(), NPA.ReadBoolean(InCombatLockdown)
     if alive == false or combat == false then return false end
     if alive == nil or combat == nil then return nil end
+    local okInstance, _, instanceType = pcall(IsInInstance)
+    if not okInstance or not IsAccessible(instanceType) or type(instanceType) ~= "string" then
+        return nil
+    end
+    if instanceType == "arena" or instanceType == "pvp" then
+        return false
+    end
+    local petHasTarget = NPA.ReadBoolean(UnitExists, "pettarget")
+    if petHasTarget == true then return false end
+    if petHasTarget == nil then return nil end
     return NPA.PetActionEnabled(nil, true)
 end
 
@@ -1509,10 +1632,30 @@ local function ScheduleNotAttackingCheck(deadline)
     nas.timer = timer
 end
 
+local function HasLivingHostileTarget()
+    local exists = NPA.ReadBoolean(UnitExists, "target")
+    if exists ~= true then return exists end
+    local hostile = NPA.ReadBoolean(rawget(_G, "UnitCanAttack"), "player", "target")
+    if hostile ~= true then return hostile end
+    local dead = NPA.ReadBoolean(UnitIsDead, "target")
+    if dead == nil then return nil end
+    if dead == true then return false end
+    return true
+end
+
 function NPA.PetNotAttacking()
     local combat, alive = NPA.ReadBoolean(InCombatLockdown), NPA.PetAlive()
     if combat == nil or alive == nil then NPA.InterruptNotAttackingState(); return nil end
     if not combat or not alive then
+        NPA.ResetNotAttackingState()
+        return false
+    end
+    local hasTarget = HasLivingHostileTarget()
+    if hasTarget == nil then
+        NPA.InterruptNotAttackingState()
+        return nil
+    end
+    if not hasTarget then
         NPA.ResetNotAttackingState()
         return false
     end
@@ -1565,11 +1708,12 @@ function NPA.IsTauntGroupConditionMet()
     local okCount, count = pcall(GetNumGroupMembers)
     if not okCount or not IsAccessible(count) or type(count) ~= "number"
         or count < 0 or count > 40 or count % 1 ~= 0 then return nil end
-    if count < 5 then return false end
+    if count < 2 then return false end
     local okInstance, _, instanceType = pcall(IsInInstance)
     if not okInstance or not IsAccessible(instanceType) or type(instanceType) ~= "string" then return nil end
     if instanceType == "arena" or instanceType == "pvp" then return false end
-    if instanceType == "party" or instanceType == "raid" then return true end
+    if count >= 5 and (instanceType == "party" or instanceType == "raid") then return true end
+    if count < 5 and instanceType ~= "party" and instanceType ~= "raid" then return false end
     local raid = NPA.ReadBoolean(IsInRaid)
     if raid == nil then return nil end
     local unknown = false
@@ -1728,6 +1872,10 @@ end
 local Evaluate
 
 local deferred = {}
+function NPA.HasDeferred(key)
+    return deferred[key] ~= nil
+end
+
 function NPA.CancelDeferred(onlyKey)
     if onlyKey then
         if deferred[onlyKey] then deferred[onlyKey]:Cancel(); deferred[onlyKey] = nil end
@@ -1847,13 +1995,29 @@ end
 -- ============================================================
 -- Display Frame
 -- ============================================================
+local function SyncHealBreath(shouldPlay)
+    local f = NPA.display
+    if not f or not f.healAnimFrame then return end
+    local UI = ns.UI
+    local db = NPA.db
+    local style = (db and db.flashStyle) or "pulse"
+    local enabled = (db and db.flash) and true or false
+    if UI and UI.ApplyBreathingAnimation then
+        local _, ag = UI.ApplyBreathingAnimation(
+            f.healAnimFrame, UI.PRIO_HIGH, style, enabled, shouldPlay and enabled)
+        f.healFlashGroup = ag
+    elseif f.healAnimFrame.SetAlpha then
+        f.healAnimFrame:SetAlpha(1)
+    end
+end
+
 local function ClearHealthPresentation()
     local f = NPA.display
     if not f then return end
-    if f.healPetFrame then
+    SyncHealBreath(false)
+    if f.healPetFrame and f.healPetFrame:IsShown() then
         pcall(f.healPetFrame.Hide, f.healPetFrame)
     end
-    if f.healFlashTicker then f.healFlashTicker:Hide() end
 end
 
 -- Health is refreshed by Evaluate on UNIT_HEALTH / UNIT_MAXHEALTH and lifecycle events.
@@ -1868,14 +2032,14 @@ local FLASH_STYLES = {
 
 local function ApplyFlashStyle()
     local f = NPA.display
-    if not f or not f.flashAnims then return end
-    local s = FLASH_STYLES[(NPA.db and NPA.db.flashStyle) or "pulse"] or FLASH_STYLES.pulse
-    local a1, a2 = f.flashAnims[1], f.flashAnims[2]
-    local playing = f.flashGroup:IsPlaying()
-    if playing then f.flashGroup:Stop() end
-    a1:SetFromAlpha(s.from); a1:SetToAlpha(s.to);   a1:SetDuration(s.dur)
-    a2:SetFromAlpha(s.to);   a2:SetToAlpha(s.from); a2:SetDuration(s.dur)
-    if playing then f.flashGroup:Play() end
+    if not f then return end
+    local db = NPA.db
+    local style = (db and db.flashStyle) or "pulse"
+    local enabled = (db and db.flash) and true or false
+    if f.breathGroup then
+        f.breathGroup:Configure(style, enabled)
+    end
+    SyncHealBreath(f.healPetFrame and f.healPetFrame:IsShown())
 end
 
 -- Read by PetCC.lua, whose label is drawn on a client-owned button and has to match the
@@ -1895,6 +2059,15 @@ end
 
 function NPA.GetFlashStyle()
     local db = NPA.db
+    local UI = ns.UI
+    if UI and UI.ResolveBreathSpec then
+        local spec = UI.ResolveBreathSpec(UI.PRIO_CRITICAL, (db and db.flashStyle) or "pulse", db and db.flash)
+        if not spec.enabled then
+            local fallback = UI.ResolveBreathSpec(UI.PRIO_CRITICAL, "pulse", true)
+            return 1, 1, fallback.duration
+        end
+        return spec.fromAlpha, spec.toAlpha, spec.duration
+    end
     local s = FLASH_STYLES[(db and db.flashStyle) or "pulse"] or FLASH_STYLES.pulse
     if not (db and db.flash) then return 1, 1, s.dur end
     return s.from, s.to, s.dur
@@ -1934,8 +2107,36 @@ local function ClampAlertOffset(value)
 end
 NPA.ClampAlertOffset = ClampAlertOffset
 
+local function UpdateMoverBounds()
+    local mover = NPA.mover
+    local db = NPA.db
+    local mod = NPA.activeModule
+    if not mover or not mover.SetDynamicHeight or not db then return end
+    local fs = db.fontSize or 25
+    local scale = fs / 25
+    local minY, maxY = 0, 0
+    if mod and mod.alerts then
+        for _, alert in ipairs(mod.alerts) do
+            local y = ResolveAlertY(alert) * scale
+            if y < minY then minY = y end
+            if y > maxY then maxY = y end
+        end
+    end
+    if db.singleAlertPosition then
+        local ccY = -75 * scale
+        if ccY < minY then minY = ccY end
+    end
+    local halfSpan = math_max(math.abs(minY), math.abs(maxY))
+    local height = math_max(80, math_floor(halfSpan * 2 + fs + 28))
+    mover:SetDynamicHeight(height)
+    if mover.IsShown and mover:IsShown() and mover.RefreshCoords then
+        mover:RefreshCoords()
+    end
+end
+
 local function CreateDisplay()
     local db = NPA.db
+    local UI = ns.UI
 
     local f = CreateFrame("Frame", "NemPetAlertsFrame", UIParent,
         BackdropTemplateMixin and "BackdropTemplate" or nil)
@@ -1947,77 +2148,79 @@ local function CreateDisplay()
     f:SetMovable(true)
     f:EnableMouse(false)
 
-    local mover = CreateFrame("Frame", "NemPetAlertsMoverFrame", f,
-        BackdropTemplateMixin and "BackdropTemplate" or nil)
-    mover:SetAllPoints(f)
-    mover:SetFrameStrata("DIALOG")
-    mover:SetClampedToScreen(true)
-    mover:EnableMouse(true)
-    mover:RegisterForDrag("LeftButton")
-    if mover.SetBackdrop then
-        mover:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8", edgeFile = "Interface\\Buttons\\WHITE8x8", edgeSize = 1 })
-        mover:SetBackdropColor(0.05, 0.05, 0.05, 0.65)
-        local br, bg, bb = GetClassTheme()
-        mover:SetBackdropBorderColor(br, bg, bb, 0.9)
+    if UI and UI.CreateMoverFrame then
+        NPA.mover = UI.CreateMoverFrame(f, {
+            name             = "NemPetAlertsMoverFrame",
+            target           = f,
+            frameParent      = f,
+            title            = L["Alert frame unlocked. Drag to reposition."],
+            width            = 900,
+            height           = 160,
+            minHeight        = 80,
+            defaultY         = CORE_DEFAULTS.y,
+            strata           = "DIALOG",
+            fontPath         = ResolveUIFont(),
+            theme            = GetClassTheme,
+            snapThreshold    = 3,
+            syncTargetHeight = false,
+            canDrag          = function() return coreState.unlocked end,
+            siblingGuide     = {
+                y     = 115,
+                label = L["Nem: DPS Alerts Lane (Y: 115)"],
+                color = { 0.96, 0.62, 0.24 },
+            },
+            onDragStop = function(point, relativeToName, relativePoint, x, y)
+                NPA.db.point         = point
+                NPA.db.relativeTo    = relativeToName or "UIParent"
+                NPA.db.relativePoint = relativePoint
+                NPA.db.x             = x
+                NPA.db.y             = y
+                if NPA.RefreshPreview then NPA.RefreshPreview() end
+            end,
+        })
     end
-    local moverText = mover:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    moverText:SetPoint("CENTER")
-    moverText:SetText(L["Alert frame unlocked. Drag to reposition."])
-    mover:SetScript("OnDragStart", function()
-        if coreState.unlocked then f:StartMoving() end
-    end)
-    mover:SetScript("OnDragStop", function()
-        f:StopMovingOrSizing()
-        local point, relativeTo, relativePoint, x, y = f:GetPoint()
-        local snapped = false
-        if point == "CENTER" and (not relativePoint or relativePoint == "CENTER")
-            and type(x) == "number" and math.abs(x) <= 3 then
-            x = 0
-            y = math_floor((y or 0) + 0.5)
-            snapped = true
-        elseif f.GetCenter and UIParent and UIParent.GetCenter then
-            local fx, fy = f:GetCenter()
-            local ux, uy = UIParent:GetCenter()
-            if type(fx) == "number" and type(fy) == "number"
-                and type(ux) == "number" and type(uy) == "number"
-                and ux > 0 and uy > 0 then
-                local dx = fx - ux
-                local dy = fy - uy
-                if math.abs(dx) <= 3 then
-                    point, relativeTo, relativePoint = "CENTER", UIParent, "CENTER"
-                    x, y = 0, math_floor(dy + 0.5)
-                    snapped = true
+
+    if UI and UI.CreateBreathingTierGroup then
+        f.breathGroup = UI.CreateBreathingTierGroup(f, {
+            flashStyle = db.flashStyle or "pulse",
+            enabled    = db.flash ~= false,
+            autoPlay   = false,
+        })
+        local breathPlaying = false
+        f.flashGroup = {
+            Play = function()
+                breathPlaying = true
+                f.breathGroup:Play()
+            end,
+            Stop = function()
+                breathPlaying = false
+                f.breathGroup:Stop()
+            end,
+            IsPlaying = function()
+                if not breathPlaying then return false end
+                for tierId = 1, 4 do
+                    local ag = f.breathGroup.tiers[tierId] and f.breathGroup.tiers[tierId].ag
+                    if ag and ag.IsPlaying and ag:IsPlaying() then return true end
                 end
-            end
-        end
-        NPA.db.point         = point
-        NPA.db.relativeTo    = (relativeTo and relativeTo ~= UIParent) and relativeTo:GetName() or "UIParent"
-        NPA.db.relativePoint = relativePoint
-        NPA.db.x             = math_floor((x or 0) + 0.5)
-        NPA.db.y             = math_floor((y or 0) + 0.5)
-        if snapped then
-            f:ClearAllPoints()
-            f:SetPoint(point, UIParent, relativePoint, NPA.db.x, NPA.db.y)
-        end
-        if NPA.RefreshPreview then NPA.RefreshPreview() end
-    end)
-    mover:Hide()
-    NPA.mover = mover
+                return false
+            end,
+        }
+    else
+        local ag = f:CreateAnimationGroup()
+        ag:SetLooping("REPEAT")
+        local a1 = ag:CreateAnimation("Alpha")
+        a1:SetFromAlpha(1); a1:SetToAlpha(0.15); a1:SetDuration(0.45); a1:SetOrder(1)
+        local a2 = ag:CreateAnimation("Alpha")
+        a2:SetFromAlpha(0.15); a2:SetToAlpha(1); a2:SetDuration(0.45); a2:SetOrder(2)
+        f.flashGroup = ag
+        f.flashAnims = { a1, a2 }
+    end
 
-    local ag = f:CreateAnimationGroup()
-    ag:SetLooping("REPEAT")
-    local a1 = ag:CreateAnimation("Alpha")
-    a1:SetFromAlpha(1); a1:SetToAlpha(0.15); a1:SetDuration(0.45); a1:SetOrder(1)
-    local a2 = ag:CreateAnimation("Alpha")
-    a2:SetFromAlpha(0.15); a2:SetToAlpha(1); a2:SetDuration(0.45); a2:SetOrder(2)
-
-    f.flashGroup = ag
-    f.flashAnims = { a1, a2 }
     f.alertRows  = {}
     f.alertRowsByModule = {}
 
     -- ============================================================
-    -- Heal-Pet Overlay Subframe
+    -- Heal-Pet Overlay Subframe (zero-CPU C++ AnimationGroup child)
     -- ============================================================
     -- A sibling keeps the ordinary alert animation independent of health alpha.
     local hpf = CreateFrame("Frame", "NemPetAlertsHealPetFrame", UIParent)
@@ -2028,6 +2231,10 @@ local function CreateDisplay()
     hpf:Hide()
     f.healPetFrame = hpf
 
+    local haf = CreateFrame("Frame", nil, hpf)
+    haf:SetAllPoints(hpf)
+    f.healAnimFrame = haf
+
     NPA.display = f
 
     if NPA.db and NPA.db.enabled then
@@ -2037,6 +2244,39 @@ local function CreateDisplay()
     ApplyFlashStyle()
 end
 
+local function HideRowFrame(row, immediate)
+    if not row then return end
+    local UI = ns.UI
+    if row.frame then
+        if UI and UI.DissolveFrame then
+            UI.DissolveFrame(row.frame, {
+                immediate  = immediate and true or false,
+                onFinished = function() row.textFS:Hide() end,
+            })
+            if immediate then row.textFS:Hide() end
+        else
+            row.frame:Hide()
+            row.textFS:Hide()
+        end
+    else
+        row.textFS:Hide()
+    end
+end
+
+local function ShowRowFrame(row, immediate)
+    if not row then return end
+    local UI = ns.UI
+    row.textFS:Show()
+    if row.frame then
+        if UI and UI.RiseFrame then
+            UI.RiseFrame(row.frame, { immediate = immediate and true or false })
+        else
+            row.frame:SetAlpha(1)
+            row.frame:Show()
+        end
+    end
+end
+
 local function BuildAlertRows()
     local f   = NPA.display
     local db  = NPA.db
@@ -2044,12 +2284,12 @@ local function BuildAlertRows()
     if not f or not db or not mod then return end
 
     for _, row in ipairs(f.alertRows) do
-        row.textFS:Hide()
+        HideRowFrame(row, true)
     end
 
-    if f.healPetFrame    then f.healPetFrame:Hide()    end
-    if f.healFlashTicker then f.healFlashTicker:Hide() end
-    if f.testHealFS      then f.testHealFS:Hide()      end
+    ClearHealthPresentation()
+    if f.testHealFrame then f.testHealFrame:Hide() end
+    if f.testHealFS    then f.testHealFS:Hide()    end
 
     local fp = GetCurrentFontPath()
     local fs = db.fontSize or 25
@@ -2059,8 +2299,9 @@ local function BuildAlertRows()
     local cached = f.alertRowsByModule[moduleKey]
 
     if cached then
-        f.alertRows = cached.rows
-        f.testHealFS = cached.testHealFS
+        f.alertRows     = cached.rows
+        f.testHealFS    = cached.testHealFS
+        f.testHealFrame = cached.testHealFrame
     else
         f.alertRows = {}
 
@@ -2068,12 +2309,22 @@ local function BuildAlertRows()
             local col = db.alertColors and db.alertColors[alert.key]
                         or alert.defaultColor
                         or { r=1, g=1, b=1 }
+            local tier = alert.priority or VOICE_PRIO_NORMAL
+            local rowFrame = nil
+            local parent
 
-            local parent = f
             if mod.hasHealPet and i == healPetIdx then
                 f.healPetFrame:ClearAllPoints()
                 f.healPetFrame:SetPoint("CENTER", f, "CENTER", 0, ResolveAlertY(alert) * scale)
-                parent = f.healPetFrame
+                parent = f.healAnimFrame or f.healPetFrame
+            else
+                local tierParent = (f.breathGroup and f.breathGroup:GetTierFrame(tier)) or f
+                rowFrame = CreateFrame("Frame", nil, tierParent)
+                rowFrame:SetSize(900, 40)
+                rowFrame:SetPoint("CENTER", f, "CENTER", 0, ResolveAlertY(alert) * scale)
+                if f.breathGroup then f.breathGroup:AttachRow(rowFrame, tier) end
+                rowFrame:Hide()
+                parent = rowFrame
             end
 
             local textFS = parent:CreateFontString(nil, "OVERLAY", "GameFontNormalHuge")
@@ -2083,18 +2334,15 @@ local function BuildAlertRows()
             textFS:SetText((customText and customText ~= "") and customText or L[alert.text])
             textFS:SetJustifyH("CENTER")
             textFS:SetShadowOffset(2, -2)
-
-            if mod.hasHealPet and i == healPetIdx then
-                textFS:SetPoint("CENTER", f.healPetFrame, "CENTER", 0, 0)
-            else
-                textFS:SetPoint("CENTER", f, "CENTER", 0, ResolveAlertY(alert) * scale)
-            end
+            textFS:SetPoint("CENTER", parent, "CENTER", 0, 0)
             textFS:Hide()
 
             f.alertRows[i] = {
+                frame  = rowFrame,
                 textFS = textFS,
                 key    = alert.key,
                 alert  = alert,
+                tier   = tier,
             }
         end
 
@@ -2102,46 +2350,34 @@ local function BuildAlertRows()
             local def = mod.alerts[healPetIdx]
             local col = db.alertColors and db.alertColors[def.key]
                         or def.defaultColor or { r=1, g=1, b=1 }
-            local testFS = f:CreateFontString(nil, "OVERLAY", "GameFontNormalHuge")
+            local healTierParent = (f.breathGroup and f.breathGroup:GetTierFrame(VOICE_PRIO_HIGH)) or f
+            local testFrame = CreateFrame("Frame", nil, healTierParent)
+            testFrame:SetSize(900, 40)
+            testFrame:SetPoint("CENTER", f, "CENTER", 0, (db.singleAlertPosition and -25 or ResolveAlertY(def)) * scale)
+            if f.breathGroup then f.breathGroup:AttachRow(testFrame, VOICE_PRIO_HIGH) end
+            testFrame:Hide()
+
+            local testFS = testFrame:CreateFontString(nil, "OVERLAY", "GameFontNormalHuge")
             NPA.ApplyAlertFont(testFS, fp, fs, GetFontFlags())
             testFS:SetTextColor(col.r, col.g, col.b)
             local testCustomText = db[def.key .. "AlertText"]
             testFS:SetText((testCustomText and testCustomText ~= "") and testCustomText or L[def.text])
             testFS:SetJustifyH("CENTER")
             testFS:SetShadowOffset(2, -2)
-            testFS:SetPoint("CENTER", f, "CENTER", 0, (db.singleAlertPosition and -25 or ResolveAlertY(def)) * scale)
+            testFS:SetPoint("CENTER", testFrame, "CENTER", 0, 0)
             testFS:Hide()
+            f.testHealFrame = testFrame
             f.testHealFS = testFS
         else
+            f.testHealFrame = nil
             f.testHealFS = nil
         end
 
         f.alertRowsByModule[moduleKey] = {
-            rows = f.alertRows,
-            testHealFS = f.testHealFS,
+            rows          = f.alertRows,
+            testHealFS    = f.testHealFS,
+            testHealFrame = f.testHealFrame,
         }
-    end
-
-    if mod.hasHealPet and healPetIdx then
-        local healFlashT = 0
-        if not f.healFlashTicker then
-            f.healFlashTicker = CreateFrame("Frame", nil, UIParent)
-        end
-        f.healFlashTicker:Hide()
-        f.healFlashTicker:SetScript("OnUpdate", function(_, dt)
-            local row = f.alertRows[healPetIdx]
-            if not row then return end
-            local ts = row.textFS
-            local sv = NPA.db
-            if sv and sv.flash then
-                healFlashT = healFlashT + dt
-                local a = 0.15 + 0.85 * (0.5 + 0.5 * math_sin(healFlashT * (math_pi * 2 / 0.9)))
-                ts:SetAlpha(a)
-            else
-                healFlashT = 0
-                ts:SetAlpha(1)
-            end
-        end)
     end
 end
 
@@ -2176,6 +2412,9 @@ local function ApplyDisplaySettings()
         if mod and mod.hasHealPet and i == healPetIdx and f.healPetFrame then
             f.healPetFrame:ClearAllPoints()
             f.healPetFrame:SetPoint("CENTER", f, "CENTER", 0, y)
+        elseif row.frame then
+            row.frame:ClearAllPoints()
+            row.frame:SetPoint("CENTER", f, "CENTER", 0, y)
         else
             row.textFS:ClearAllPoints()
             row.textFS:SetPoint("CENTER", f, "CENTER", 0, y)
@@ -2199,14 +2438,16 @@ local function ApplyDisplaySettings()
                 f.testHealFS:SetTextColor(col.r, col.g, col.b)
                 local ct = db[def.key .. "AlertText"]
                 f.testHealFS:SetText((ct and ct ~= "") and ct or L[def.text])
-                f.testHealFS:ClearAllPoints()
+                local anchorTarget = f.testHealFrame or f.testHealFS
+                anchorTarget:ClearAllPoints()
                 -- Only the preview health text shares the single warning row.
                 -- Live health keeps its independent presentation at ResolveAlertY(def).
-                f.testHealFS:SetPoint("CENTER", f, "CENTER", 0, (db.singleAlertPosition and -25 or ResolveAlertY(def)) * scale)
+                anchorTarget:SetPoint("CENTER", f, "CENTER", 0, (db.singleAlertPosition and -25 or ResolveAlertY(def)) * scale)
             end
         end
     end
 
+    UpdateMoverBounds()
     if NPA.PetCC and SafeCall("PetCC", NPA.PetCC.Sync) then NPA._errors.PetCC = nil end
 end
 
@@ -2240,6 +2481,15 @@ local function CurrentCueIsValid(intent)
         or NPA.unknownChecks.all or NPA.unknownChecks[alert.legacyKey]
         or NPA.checkEvidence[alert.legacyKey] == false then return false end
     return true
+end
+
+GetPendingVoicePriority = function()
+    local intent = pendingCue
+    if not intent or not CurrentCueIsValid(intent) then return 0 end
+    local mod = NPA.activeModule
+    local alert = mod and mod.alerts and mod.alerts[intent.index]
+    if not alert or alert.noSound then return 0 end
+    return alert.priority or VOICE_PRIO_NORMAL
 end
 
 local function DrainCurrentCue()
@@ -2308,7 +2558,7 @@ end
 -- ============================================================
 -- SetDisplaySlot
 -- ============================================================
-local function SetDisplaySlot(idx)
+local function SetDisplaySlot(idx, keepHealth, immediate)
     if idx == nil and NPA.unknownChecks.all then
         NPA.InterruptNotAttackingState()
         NPA.CancelDeferred("evaluate")
@@ -2326,20 +2576,22 @@ local function SetDisplaySlot(idx)
     if mod and mod.hasHealPet and idx == healPetIdx then idx = nil end
 
     if not idx then
-        ClearHealthPresentation()
+        if not keepHealth then ClearHealthPresentation() end
         -- Logged on the transition only: this runs every Evaluate, so an
         -- unconditional line would bury the session in repeats.
         if coreState.currentMessage ~= nil then
             DiagLog("show", "CLEAR (was slot %s)", tostring(coreState.currentMessage))
         end
         if f.flashGroup:IsPlaying() then f.flashGroup:Stop() end
+        if f.breathGroup then f.breathGroup:SyncActiveTiers(nil) end
         f:SetAlpha(1)
         for i, row in ipairs(f.alertRows) do
             if not (mod and mod.hasHealPet and i == healPetIdx) then
-                row.textFS:Hide()
+                HideRowFrame(row, immediate)
             end
         end
-        if f.testHealFS then f.testHealFS:Hide() end
+        if f.testHealFrame then f.testHealFrame:Hide() end
+        if f.testHealFS    then f.testHealFS:Hide()    end
         coreState.currentMessage = nil
         SafeCall("DisplayCue", MaybeFireDisplayCue, nil)
         return
@@ -2353,12 +2605,21 @@ local function SetDisplaySlot(idx)
             tostring(coreState.currentMessage))
         for i, row in ipairs(f.alertRows) do
             if not (mod and mod.hasHealPet and i == healPetIdx) then
-                if i == idx then row.textFS:Show() else row.textFS:Hide() end
+                if i == idx then
+                    ShowRowFrame(row, immediate)
+                else
+                    HideRowFrame(row, immediate)
+                end
             end
         end
         coreState.currentMessage = idx
     end
 
+    local activeRow = f.alertRows[idx]
+    local activeTier = (activeRow and activeRow.tier) or VOICE_PRIO_NORMAL
+    if f.breathGroup then
+        f.breathGroup:SyncActiveTiers({ [activeTier] = true })
+    end
     if NPA.db.flash then
         if not f.flashGroup:IsPlaying() then f.flashGroup:Play() end
     else
@@ -2387,9 +2648,13 @@ local function UpdateHealthPresentation()
         local alpha, known = NPA.GetPetHealthWarningAlpha()
         if known ~= true then ClearHealthPresentation(); return end
         f.healPetFrame:SetAlpha(alpha)
-        f.alertRows[idx].textFS:Show()
-        f.healPetFrame:Show()
-        if f.healFlashTicker then f.healFlashTicker:Show() end
+        if not f.alertRows[idx].textFS:IsShown() then
+            f.alertRows[idx].textFS:Show()
+        end
+        if not f.healPetFrame:IsShown() then
+            f.healPetFrame:Show()
+        end
+        SyncHealBreath(true)
     end)
     if not ok then ClearHealthPresentation()
     else NPA._errors.HealPetPresentation = nil end
@@ -2427,7 +2692,7 @@ Evaluate = function(presentationOnly)
             NPA.ResetNotAttackingState()
             NPA.ResetCheckState()
             ResetCueEdges()
-            SetDisplaySlot(nil)
+            SetDisplaySlot(nil, false, true)
             StopTestMode()
             return
         end
@@ -2445,29 +2710,41 @@ Evaluate = function(presentationOnly)
                 NPA.ResetNotAttackingState()
                 ResetCueEdges()
                 _voiceStopCurrent()
-                SetDisplaySlot(nil)
+                SetDisplaySlot(nil, false, true)
                 return
             end
             local testSlots = mod.testSlots or {}
             local healPetIdx = mod.healPetAlertIndex
 
-            if f.testHealFS then f.testHealFS:Hide() end
+            if f.testHealFrame then f.testHealFrame:Hide() end
+            if f.testHealFS    then f.testHealFS:Hide()    end
             ClearHealthPresentation()
 
             local singleShown = false
+            local activeTiers = {}
             for i, row in ipairs(f.alertRows) do
                 local show = testSlots[i] and db[row.key .. "Enabled"] ~= false
                     and (not db.singleAlertPosition or not singleShown)
                 if show then singleShown = true end
                 if mod.hasHealPet and i == healPetIdx then
                     row.textFS:Hide()
-                    if show and f.testHealFS then f.testHealFS:Show() end
+                    if show and f.testHealFS then
+                        if f.testHealFrame then f.testHealFrame:Show() end
+                        f.testHealFS:Show()
+                        activeTiers[VOICE_PRIO_HIGH] = true
+                    end
                 else
-                    if show then row.textFS:Show() else row.textFS:Hide() end
+                    if show then
+                        ShowRowFrame(row, true)
+                        activeTiers[row.tier or VOICE_PRIO_NORMAL] = true
+                    else
+                        HideRowFrame(row, true)
+                    end
                 end
             end
 
             coreState.currentMessage = "TEST"
+            if f.breathGroup then f.breathGroup:SyncActiveTiers(activeTiers) end
             if NPA.db.flash then
                 if not f.flashGroup:IsPlaying() then f.flashGroup:Play() end
             else
@@ -2482,18 +2759,18 @@ Evaluate = function(presentationOnly)
 
         -- Combat requirements belong to the individual passive/not-attacking
         -- checks, never to the addon-wide evaluation path.
-        if not mod then SetDisplaySlot(nil); return end
+        if not mod then SetDisplaySlot(nil, false, true); return end
         if mod.ShouldRun then
             local shouldRunOk, shouldRun = SafeResult(
                 "ShouldRun:" .. (mod.specName or "?"), mod.ShouldRun, mod, db)
             if not shouldRunOk or not IsAccessible(shouldRun) or type(shouldRun) ~= "boolean" then
                 NPA.unknownChecks.all = true
-                SetDisplaySlot(nil); return
+                SetDisplaySlot(nil, false, true); return
             elseif not shouldRun then
                 _voiceStopCurrent()
                 ResetCueEdges()
                 NPA.ResetNotAttackingState()
-                SetDisplaySlot(nil); return
+                SetDisplaySlot(nil, false, true); return
             end
         end
 
@@ -2508,7 +2785,7 @@ Evaluate = function(presentationOnly)
             NPA.CancelDeferred("evaluate")
             NPA.CancelDeferred("cue")
             NPA.ResetNotAttackingState()
-            SetDisplaySlot(nil); return
+            SetDisplaySlot(nil, false, true); return
         end
 
         -- Every gate that silences the whole addon has passed. Set before the rules run,
@@ -2520,7 +2797,7 @@ Evaluate = function(presentationOnly)
                 "PreEvaluate:" .. (mod.specName or "?"), mod.PreEvaluate, mod, db)
             if not preEvaluateOk then
                 NPA.unknownChecks.all = true
-                SetDisplaySlot(nil); return
+                SetDisplaySlot(nil, false, true); return
             end
         end
 
@@ -2535,17 +2812,19 @@ Evaluate = function(presentationOnly)
         if not alertOk or (issecretvalue(alertIdx) or (alertIdx ~= nil and (not IsAccessible(alertIdx) or type(alertIdx) ~= "number"
             or alertIdx % 1 ~= 0 or not mod.alerts[alertIdx]))) then
             NPA.unknownChecks.all = true
-            SetDisplaySlot(nil); return
+            SetDisplaySlot(nil, false, true); return
         end
         -- Only a completed registered evaluation certifies source evidence again;
         -- an incidental redraw of the old slot is not a new observation.
         coreState.cueEvidenceInvalid = nil
-        SetDisplaySlot(alertIdx)
+        -- Keep health presentation intact here; UpdateHealthPresentation reconciles
+        -- it immediately below without hide/show thrash on UNIT_HEALTH.
+        SetDisplaySlot(alertIdx, true)
         UpdateHealthPresentation()
     end)
     if not evaluateOk then
         NPA.unknownChecks.all = true
-        pcall(SetDisplaySlot, nil)
+        pcall(SetDisplaySlot, nil, false, true)
     end
     if NPA.PetCC and SafeCall("PetCC", NPA.PetCC.Sync) then NPA._errors.PetCC = nil end
     if evaluateStarted then
@@ -2564,7 +2843,14 @@ end
 -- ============================================================
 local function SetLockState(unlocked)
     coreState.unlocked = unlocked
-    if NPA.mover then NPA.mover:SetShown(unlocked) end
+    if unlocked then UpdateMoverBounds() end
+    if NPA.mover then
+        NPA.mover:SetShown(unlocked)
+        if unlocked then
+            if NPA.mover.RefreshTheme then NPA.mover:RefreshTheme() end
+            if NPA.mover.RefreshCoords then NPA.mover:RefreshCoords() end
+        end
+    end
     if NPA.lockBtn then
         NPA.lockBtn:SetText(unlocked and L["Lock Frame"] or L["Unlock Frame"])
     end
@@ -2585,7 +2871,7 @@ local function DeactivateCurrentModule()
     NPA.ResetNotAttackingState()
     NPA.ResetCheckState()
     ResetCueEdges()
-    SetDisplaySlot(nil)
+    SetDisplaySlot(nil, false, true)
     local mod = NPA.activeModule
     if not mod then return end
 
@@ -3157,9 +3443,19 @@ function NPA:InitDatabase()
         for key, value in pairs(repaired) do db[key] = type(value) == "table" and CopyTable(value) or value end
     end
 
+    if (db.ver or 0) < 9 then
+        if (db.point == nil or db.point == "CENTER")
+            and (db.relativePoint == nil or db.relativePoint == "CENTER")
+            and (db.relativeTo == nil or db.relativeTo == "UIParent")
+            and (db.x == nil or db.x == 0)
+            and db.y == 140 then
+            db.y = CORE_DEFAULTS.y
+        end
+    end
+
     MergeDefaults(db, CORE_DEFAULTS)
     NormalizeMediaNames(db)
-    db.ver = 8
+    db.ver = 9
     AttachActiveSpecProfileRouting(db)
     self.db = db
 end
@@ -3197,7 +3493,7 @@ function NPA:ToggleTest()
     else
         if coreState.testTicker then coreState.testTicker:Cancel(); coreState.testTicker = nil end
         coreState.currentMessage = nil
-        SetDisplaySlot(nil)
+        SetDisplaySlot(nil, false, true)
         coreState.suppressCueUntil = GetTime() + ACTIVATION_SUPPRESS
     end
     if NPA.testBtn then
@@ -3250,9 +3546,9 @@ function NPA:InitCommands()
             if mod and mod.ClearAllState then
                 SafeCall("ClearAllState:" .. (mod.specName or "?"), mod.ClearAllState, mod)
             end
-            SetDisplaySlot(nil)
+            if coreState.testMode then StopTestMode() end
+            SetDisplaySlot(nil, false, true)
             if NPA.display then NPA.display:SetAlpha(1) end
-            if coreState.testMode then NPA:ToggleTest() end
             Evaluate()
             if NPA.RefreshOptions then NPA.RefreshOptions() end
             Msg(string_format(L["Addon %s."], ColorText("ffff4040", L["disabled"])))
@@ -3269,9 +3565,9 @@ function NPA:InitCommands()
                 if mod and mod.ClearAllState then
                     SafeCall("ClearAllState:" .. (mod.specName or "?"), mod.ClearAllState, mod)
                 end
-                SetDisplaySlot(nil)
+                if coreState.testMode then StopTestMode() end
+                SetDisplaySlot(nil, false, true)
                 if NPA.display then NPA.display:SetAlpha(1) end
-                if coreState.testMode then NPA:ToggleTest() end
                 Msg(string_format(L["Addon %s."], ColorText("ffff4040", L["disabled"])))
             else
                 self.db.enabled = true
@@ -3302,6 +3598,28 @@ function NPA:InitCommands()
             local classStr = activeClass or L["Unknown"]
             Msg(string_format(L["Status: %s  |  Test Mode: %s  |  Class: %s"],
                 enabledStr, testStr, classStr))
+
+            local specLabel = (mod and mod.specName) or L["Unsupported"]
+            local peers = {}
+            for _, peerInfo in ipairs(VOICE_PEERS) do
+                local peer = rawget(_G, peerInfo.global)
+                if IsAccessible(peer) and type(peer) == "table"
+                    and type(rawget(peer, "GetManagedVoiceStateV1")) == "function" then
+                    peers[#peers + 1] = peerInfo.displayName or peerInfo.addonKey
+                end
+            end
+            local peerSummary = (#peers > 0) and table.concat(peers, ", ") or L["None"]
+            local summaryParts = { "Spec: " .. specLabel }
+            if self.db.disableInTown ~= false and NPA.ReadBoolean(IsResting) == true then
+                summaryParts[#summaryParts + 1] = "Town: Paused"
+            end
+            if NPA.PetCC then
+                local cueCount = NPA.PetCC.CueCount and NPA.PetCC.CueCount() or 0
+                summaryParts[#summaryParts + 1] = string_format("PetCC: engine=%s cues=%d",
+                    tostring(NPA.PetCC.IsActive()), cueCount)
+            end
+            summaryParts[#summaryParts + 1] = "Voice Peers: " .. peerSummary
+            Msg(table.concat(summaryParts, "  |  "))
 
             local errorCount = 0
             for _ in pairs(NPA._errors) do errorCount = errorCount + 1 end
@@ -3684,6 +4002,31 @@ function NPA:BuildOptionsPanel()
     NPA.optionsCategoryID = panel.categoryID
 
     -- ============================================================
+    -- Smart Audio Preview Interruption (M5)
+    -- ============================================================
+    local previewSoundHandle = nil
+    local function PlayPreviewSound(alertKey)
+        if not alertKey then return end
+        local mod = NPA.activeModule
+        if mod and mod.alerts then
+            for _, alert in ipairs(mod.alerts) do
+                if alert.key == alertKey and alert.noSound then return end
+            end
+        end
+        if previewSoundHandle and type(StopSound) == "function" then
+            pcall(StopSound, previewSoundHandle)
+            previewSoundHandle = nil
+        end
+        local path = GetSoundPath(ClassAwareSoundName(alertKey))
+        if type(path) ~= "string" or path == "" then return end
+        local ok, willPlay, handle = pcall(PlaySoundFile, path, db.soundChannel or "Master")
+        if ok and IsAccessible(willPlay) and willPlay == true
+            and SafeFiniteNumber(handle) and handle > 0 and handle % 1 == 0 then
+            previewSoundHandle = handle
+        end
+    end
+
+    -- ============================================================
     -- Collapsible Live HUD Preview (Tactical Calibration Stage)
     -- ============================================================
     local preview = panel:CreateHudPreview({
@@ -3692,6 +4035,10 @@ function NPA:BuildOptionsPanel()
         expandText           = L["Expand"],
         steadyText           = L["Steady Inspect"],
         resumeText           = L["Resume Pulse"],
+        cueText              = L["Play Cue"],
+        onPlayCue            = function(focusedKey)
+            PlayPreviewSound(focusedKey)
+        end,
         defaultCollapsedTabs = { [3] = true, [4] = true },
     })
 
@@ -3725,16 +4072,19 @@ function NPA:BuildOptionsPanel()
         if not preview then return end
         local mod = NPA.activeModule
         local previewLines = {}
+        local focusedAlert = nil
         if mod and mod.alerts then
             if previewAlertKey then
                 for _, alert in ipairs(mod.alerts) do
                     if alert.key == previewAlertKey then
+                        focusedAlert = alert
                         local savedText = db[alert.key .. "AlertText"]
                         local col = (db.alertColors and db.alertColors[alert.key])
                             or alert.defaultColor or { r = 1, g = 1, b = 1 }
                         previewLines[1] = {
-                            text  = (savedText and savedText ~= "") and savedText or L[alert.text],
-                            color = col,
+                            text     = (savedText and savedText ~= "") and savedText or L[alert.text],
+                            color    = col,
+                            priority = alert.priority or (alert.noSound and VOICE_PRIO_HIGH or VOICE_PRIO_NORMAL),
                         }
                         break
                     end
@@ -3744,12 +4094,14 @@ function NPA:BuildOptionsPanel()
                 local limit = db.singleAlertPosition and 1 or 3
                 for _, alert in ipairs(mod.alerts) do
                     if db[alert.key .. "Enabled"] ~= false then
+                        if not focusedAlert then focusedAlert = alert end
                         local savedText = db[alert.key .. "AlertText"]
                         local col = (db.alertColors and db.alertColors[alert.key])
                             or alert.defaultColor or { r = 1, g = 1, b = 1 }
                         previewLines[#previewLines + 1] = {
-                            text  = (savedText and savedText ~= "") and savedText or L[alert.text],
-                            color = col,
+                            text     = (savedText and savedText ~= "") and savedText or L[alert.text],
+                            color    = col,
+                            priority = alert.priority or (alert.noSound and VOICE_PRIO_HIGH or VOICE_PRIO_NORMAL),
                         }
                         if #previewLines >= limit then break end
                     end
@@ -3764,6 +4116,8 @@ function NPA:BuildOptionsPanel()
             flash      = db.flash and true or false,
             flashStyle = db.flashStyle or "pulse",
             unlocked   = coreState.unlocked and true or false,
+            focusLabel = focusedAlert and L[focusedAlert.label] or nil,
+            focusedRow = focusedAlert and focusedAlert.key or nil,
             summary    = string_format("%s · %s · %dpx · %s · %s",
                 L["Live HUD"], db.fontName or DEFAULT_FONT_NAME,
                 db.fontSize or 25, OutlineDisplayText(), FlashDisplayText()),
@@ -3785,7 +4139,7 @@ function NPA:BuildOptionsPanel()
     local function SetAddonEnabled(v)
         db.enabled = v and true or false
         if not db.enabled then
-            ClearHealthPresentation(); SetDisplaySlot(nil)
+            ClearHealthPresentation(); SetDisplaySlot(nil, false, true)
             coreState.cueGeneration = coreState.cueGeneration + 1
             _voiceStopCurrent()
             if NPA.ResetNotAttackingState then NPA.ResetNotAttackingState() end
@@ -3828,6 +4182,9 @@ function NPA:BuildOptionsPanel()
         set   = function(v)
             db.disableInTown = v and true or false
             Evaluate()
+            if NPA.activeAlertGroup and NPA.activeAlertGroup.refreshStatusBanner then
+                NPA.activeAlertGroup.refreshStatusBanner()
+            end
             UpdatePreview()
         end,
     })
@@ -3931,6 +4288,7 @@ function NPA:BuildOptionsPanel()
                     if f.flashGroup and f.flashGroup:IsPlaying() then f.flashGroup:Stop() end
                     f:SetAlpha(1)
                 end
+                ApplyFlashStyle()
             else
                 db.flash = true
                 db.flashStyle = v
@@ -4008,13 +4366,14 @@ function NPA:BuildOptionsPanel()
     }
     WhiteRowLabel(ab, L["Output Channel"], -37)
     local chanDD = panel:FlatDropdown(ab, {
-        width  = 220,
+        width  = CTRL_W,
         height = 24,
         items  = CHANNELS,
         get    = function() return db.soundChannel or "Master" end,
         set    = function(v) db.soundChannel = v; SyncPetCCAudio() end,
     })
     chanDD:SetPoint("TOPLEFT", ab, "TOPLEFT", CTRL_X, -33)
+    NPA.chanDropdown = chanDD
     local audH = audCard:FitHeight(60)
 
     -- M9 / P1: Full-width 4-column horizontal priority legend strips with 16px card margins
@@ -4120,10 +4479,18 @@ function NPA:BuildOptionsPanel()
     -- ============================================================
     -- Sound-trigger dropdown items (class TTS cues first, then generic tones)
     -- ============================================================
+    local SILENT_HEAL_VOICE_CLIPS = {
+        ["Hunter: Heal Pet"]           = true,
+        ["Mage: Water Ele Health Low"] = true,
+        ["Mage: Wele Health Low"]      = true,
+        ["Warlock: Heal Demon"]        = true,
+    }
+
     local function BuildSoundItems()
         local activePrefix = GetActiveClassVoicePrefix()
         local ttsMatch = activePrefix and ("^" .. activePrefix .. ":") or nil
         local function ShowName(name)
+            if SILENT_HEAL_VOICE_CLIPS[name] then return false end
             if IsTTSSound(name) then return ttsMatch and name:find(ttsMatch) ~= nil end
             return true
         end
@@ -4156,76 +4523,27 @@ function NPA:BuildOptionsPanel()
         end
         return items
     end
+    NPA.BuildSoundItems = BuildSoundItems
 
     -- ============================================================
-    -- Unsupported-Spec Gate (centered dark-slate card)
+    -- Unsupported-Spec Gate (SW3 shared NemFramework gate card)
     -- ============================================================
-    local gate = CreateFrame("Frame", nil, panel.root,
-        BackdropTemplateMixin and "BackdropTemplate" or nil)
-    gate:SetPoint("TOPLEFT", panel.titleBar, "BOTTOMLEFT", 0, 0)
-    gate:SetPoint("BOTTOMRIGHT", panel.root, "BOTTOMRIGHT", -1, 1)
-    if gate.SetBackdrop then
-        gate:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8" })
-        gate:SetBackdropColor(PAL.BG_CANVAS[1], PAL.BG_CANVAS[2], PAL.BG_CANVAS[3], PAL.BG_CANVAS[4])
-    end
-    gate:Hide()
-
-    local gateCard = panel:Card(gate, { width = 460, height = 210 })
-    gateCard:SetPoint("CENTER", gate, "CENTER", 0, 10)
-
-    local gateSeat = CreateFrame("Frame", nil, gateCard)
-    gateSeat:SetSize(52, 52)
-    gateSeat:SetPoint("TOP", gateCard, "TOP", 0, -20)
-    local gateSeatTex = gateSeat:CreateTexture(nil, "ARTWORK", nil, -1)
-    gateSeatTex:SetAllPoints(true)
-    if gateSeatTex.SetTexture and UI.MEDIA and UI.MEDIA.seat then
-        gateSeatTex:SetTexture(UI.MEDIA.seat)
-    end
-    local gateLogo = CreateFrame("Frame", nil, gateSeat)
-    gateLogo:SetSize(38, 38)
-    gateLogo:SetPoint("CENTER", gateSeat, "CENTER", 0, 0)
-    local gateFrameTex = gateLogo:CreateTexture(nil, "ARTWORK", nil, 0)
-    gateFrameTex:SetAllPoints(true)
-    gateFrameTex:SetTexture(NPA_MEDIA .. "emblem-frame", nil, nil, "TRILINEAR")
-    if gateFrameTex.SetSnapToPixelGrid then gateFrameTex:SetSnapToPixelGrid(false) end
-    if gateFrameTex.SetTexelSnappingBias then gateFrameTex:SetTexelSnappingBias(0) end
-    local gateMarkTex = gateLogo:CreateTexture(nil, "ARTWORK", nil, 1)
-    gateMarkTex:SetAllPoints(true)
-    gateMarkTex:SetTexture(NPA_MEDIA .. "emblem-mark", nil, nil, "TRILINEAR")
-    if gateMarkTex.SetSnapToPixelGrid then gateMarkTex:SetSnapToPixelGrid(false) end
-    if gateMarkTex.SetTexelSnappingBias then gateMarkTex:SetTexelSnappingBias(0) end
-    panel:TrackColor(function(r, g, b)
-        local lr, lg, lb = UI.ComputeLightColor(r, g, b)
-        gateMarkTex:SetVertexColor(lr, lg, lb, 1)
-    end)
-
-    local gateHeader = gateCard:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-    panel:Reface(gateHeader, 18, "")
-    gateHeader:SetPoint("TOP", gateSeat, "BOTTOM", 0, -12)
-    gateHeader:SetText(L["Spec Not Supported"])
-    gateHeader:SetTextColor(1, 1, 1, 1)
-
-    local gateSub = gateCard:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    panel:Reface(gateSub, 12, "")
-    gateSub:SetPoint("TOP", gateHeader, "BOTTOM", 0, -10)
-    gateSub:SetWidth(420)
-    gateSub:SetJustifyH("CENTER")
-    gateSub:SetTextColor(PAL.TEXT_SECONDARY[1], PAL.TEXT_SECONDARY[2], PAL.TEXT_SECONDARY[3], 1)
-    gateSub:SetText(L["Only Pet Specs Supported"])
+    local gateCtrl = panel:CreateUnsupportedGate({
+        title     = L["Spec Not Supported"],
+        reason    = L["Only Pet Specs Supported"],
+        getReason = function()
+            if NPA.Forever then
+                return L["Only Hunter and Warlock are supported on WoW Forever."], L["Class Not Supported"]
+            end
+            return L["Only Pet Specs Supported"], L["Spec Not Supported"]
+        end,
+    })
 
     local function ShowGate()
-        if preview then preview.frame:Hide() end
-        panel.body:Hide()
-        panel.footerBar:Hide()
-        panel:SetSpecBadge(nil)
-        gate:Show()
+        if gateCtrl then gateCtrl:Show() end
     end
     local function HideGate()
-        gate:Hide()
-        if preview then preview.frame:Show() end
-        panel.body:Show()
-        panel.footerBar:Show()
-        panel:SelectTab(panel.activeTab or 1)
+        if gateCtrl then gateCtrl:Hide() end
     end
 
     -- ============================================================
@@ -4242,15 +4560,69 @@ function NPA:BuildOptionsPanel()
     local dynamicByModule = {}
     local visibleDynamic
 
+    local function GetContextBannerInfo(mod)
+        if not mod then return nil end
+        local specID = mod.specID
+        if specID == 254 and NPA.IsSpellKnownByPlayer(1223323) == false then
+            return {
+                tone = "warn",
+                text = L["No pet talent active (Unbreakable Bond) — live alerts are paused until talented."],
+            }
+        end
+        if specID == 64 and NPA.IsSpellKnownByPlayer(31687) == false then
+            return {
+                tone = "warn",
+                text = L["No pet talent active (Summon Water Elemental) — live alerts are paused until talented."],
+            }
+        end
+        if (specID == 265 or specID == 267) and NPA.IsSpellKnownByPlayer(108503) == true then
+            return {
+                tone = "info",
+                text = L["Grimoire of Sacrifice active — live alerts track your sacrifice buff."],
+            }
+        end
+        if NPA.Forever and NPA.ForeverTalents then
+            if mod.class == "HUNTER" and NPA.ForeverTalents.IsTaken("loneWolf") == true then
+                return {
+                    tone = "info",
+                    text = L["Lone Wolf active — Call Pet alerts are paused."],
+                }
+            end
+            if mod.class == "WARLOCK" and NPA.ForeverTalents.IsTaken("demonicSacrifice") == true then
+                return {
+                    tone = "info",
+                    text = L["Demonic Sacrifice active — live alerts track your sacrifice buff."],
+                }
+            end
+        end
+        if db.disableInTown ~= false and NPA.ReadBoolean(IsResting) == true then
+            return {
+                tone = "muted",
+                text = L["In rested area — live alerts paused (use Test to preview)."],
+            }
+        end
+        return nil
+    end
+
+    local function CountPetCCSpells()
+        local ids = NPA.PetCrowdControlSpellIDs
+        if type(ids) ~= "table" then return 0 end
+        local n = 0
+        for _ in pairs(ids) do n = n + 1 end
+        return n
+    end
+
     local function BuildDynamic(mod)
         local root = CreateFrame("Frame", nil, alertsT.content)
         root:SetPoint("TOPLEFT", alertsT.content, "TOPLEFT", 0, 0)
         root:SetPoint("TOPRIGHT", alertsT.content, "TOPRIGHT", 0, 0)
 
         local topOffset = 0
-        local healSlider
-        if mod.hasHealPet or mod.healPetAlertIndex then
-            -- R4-5: Clean SPEC THRESHOLD card header with "Heal Pet Threshold" cleanly in the body
+        local healSlider, feedSeg
+        local hasHeal = (mod.hasHealPet or mod.healPetAlertIndex) and true or false
+        local hasFeed = mod.hasFeedPet and true or false
+        if hasHeal or hasFeed then
+            -- R4-5 + G1: Clean SPEC THRESHOLD card folding both Heal Pet and Forever Feed Pet thresholds
             local threshBar = panel:Card(root, {
                 title     = L["Spec Threshold"],
                 padTop    = 8,
@@ -4259,26 +4631,85 @@ function NPA:BuildOptionsPanel()
             threshBar:SetPoint("TOPLEFT", root, "TOPLEFT", 0, 0)
             threshBar:SetPoint("TOPRIGHT", root, "TOPRIGHT", 0, 0)
             local thb = threshBar.body
+            local rowY = 0
 
-            local thLbl = thb:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-            thLbl:SetPoint("LEFT", thb, "LEFT", 0, 0)
-            panel:Reface(thLbl, 12, "")
-            thLbl:SetText(L["Heal Pet Threshold"])
-            thLbl:SetTextColor(1, 1, 1, 1)
+            if hasHeal then
+                local thLbl = thb:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+                thLbl:SetPoint("TOPLEFT", thb, "TOPLEFT", 0, rowY - 4)
+                panel:Reface(thLbl, 12, "")
+                thLbl:SetText(L["Heal Pet Threshold"])
+                thLbl:SetTextColor(1, 1, 1, 1)
 
-            healSlider = panel:FillSlider(thb, {
-                min = 1, max = 99, step = 1, width = 240, suffix = "%",
-                get = function() return db.healPetThreshold or 50 end,
-                set = function(v)
-                    db.healPetThreshold = v
-                    NPA.ResetHealthCurve()
-                    Evaluate()
-                end,
-            })
-            healSlider:SetPoint("RIGHT", thb, "RIGHT", 0, 0)
-            local threshH = threshBar:FitHeight(24)
+                healSlider = panel:FillSlider(thb, {
+                    min = 1, max = 99, step = 1, width = 240, suffix = "%",
+                    get = function() return db.healPetThreshold or 50 end,
+                    set = function(v)
+                        db.healPetThreshold = v
+                        NPA.ResetHealthCurve()
+                        Evaluate()
+                    end,
+                })
+                healSlider:SetPoint("TOPRIGHT", thb, "TOPRIGHT", 0, rowY)
+                rowY = rowY - 32
+            end
+
+            if hasFeed then
+                local fbLbl = thb:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+                fbLbl:SetPoint("TOPLEFT", thb, "TOPLEFT", 0, rowY - 4)
+                panel:Reface(fbLbl, 12, "")
+                fbLbl:SetText(L["Feed Pet Threshold"])
+                fbLbl:SetTextColor(1, 1, 1, 1)
+
+                feedSeg = panel:SegmentedControl(thb, {
+                    width = 240, height = 24,
+                    items = {
+                        { value = 1, text = L["Unhappy"] },
+                        { value = 2, text = L["Content"] },
+                    },
+                    get = function() return db.feedPetThreshold or 1 end,
+                    set = function(v)
+                        db.feedPetThreshold = v
+                        Evaluate()
+                    end,
+                })
+                feedSeg:SetPoint("TOPRIGHT", thb, "TOPRIGHT", 0, rowY)
+            end
+
+            local bodyH = (hasHeal and hasFeed) and 56 or 24
+            local threshH = threshBar:FitHeight(bodyH)
             topOffset = threshH + 10
         end
+
+        -- M3: Context-aware spec / talent / town status banner above Spec Alerts
+        local statusBanner = CreateFrame("Frame", nil, root,
+            BackdropTemplateMixin and "BackdropTemplate" or nil)
+        statusBanner:SetHeight(28)
+        statusBanner:SetPoint("TOPLEFT", root, "TOPLEFT", 0, -topOffset)
+        statusBanner:SetPoint("TOPRIGHT", root, "TOPRIGHT", 0, -topOffset)
+        if statusBanner.SetBackdrop then
+            statusBanner:SetBackdrop({
+                bgFile = "Interface\\Buttons\\WHITE8x8",
+                edgeFile = "Interface\\Buttons\\WHITE8x8",
+                tile = false, edgeSize = 1,
+                insets = { left = 1, right = 1, top = 1, bottom = 1 },
+            })
+            statusBanner:SetBackdropColor(PAL.BG_RAISED[1], PAL.BG_RAISED[2], PAL.BG_RAISED[3], 0.92)
+            statusBanner:SetBackdropBorderColor(0.96, 0.68, 0.28, 0.50)
+        end
+        local bannerBar = statusBanner:CreateTexture(nil, "ARTWORK")
+        bannerBar:SetWidth(3)
+        bannerBar:SetPoint("TOPLEFT", statusBanner, "TOPLEFT", 1, -1)
+        bannerBar:SetPoint("BOTTOMLEFT", statusBanner, "BOTTOMLEFT", 1, 1)
+        bannerBar:SetColorTexture(0.96, 0.68, 0.28, 1)
+
+        local bannerFS = statusBanner:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        bannerFS:SetPoint("LEFT", statusBanner, "LEFT", 10, 0)
+        bannerFS:SetPoint("RIGHT", statusBanner, "RIGHT", -10, 0)
+        bannerFS:SetJustifyH("LEFT")
+        panel:Reface(bannerFS, 11, "")
+        bannerFS:SetTextColor(0.92, 0.94, 0.98, 1)
+        statusBanner.textFS = bannerFS
+        statusBanner:Hide()
 
         local alertsCard = panel:Card(root, {
             title    = L["Spec Alerts"],
@@ -4289,6 +4720,38 @@ function NPA:BuildOptionsPanel()
         alertsCard:SetPoint("TOPRIGHT", root, "TOPRIGHT", 0, -topOffset)
         local listBody = alertsCard.body
 
+        local bannerOffset = 0
+        local ReflowCards
+        local function RefreshStatusBanner()
+            local info = GetContextBannerInfo(mod)
+            if info then
+                local cr, cg, cb
+                if info.tone == "warn" then
+                    cr, cg, cb = 0.96, 0.68, 0.28
+                elseif info.tone == "info" then
+                    local tr, tg, tblue = GetClassTheme()
+                    cr, cg, cb = UI.ComputeLightColor(tr, tg, tblue)
+                else
+                    cr, cg, cb = 0.58, 0.68, 0.84
+                end
+                bannerBar:SetColorTexture(cr, cg, cb, 1)
+                if statusBanner.SetBackdropBorderColor then
+                    statusBanner:SetBackdropBorderColor(cr, cg, cb, 0.50)
+                end
+                bannerFS:SetText(info.text)
+                statusBanner:Show()
+                bannerOffset = 36
+            else
+                bannerFS:SetText("")
+                statusBanner:Hide()
+                bannerOffset = 0
+            end
+            alertsCard:ClearAllPoints()
+            alertsCard:SetPoint("TOPLEFT", root, "TOPLEFT", 0, -(topOffset + bannerOffset))
+            alertsCard:SetPoint("TOPRIGHT", root, "TOPRIGHT", 0, -(topOffset + bannerOffset))
+            if ReflowCards then ReflowCards() end
+        end
+
         -- Toolbar: Search filter (M8 built-in search glyph + clear button) + Compact Rows + Mute All
         local toolbar = CreateFrame("Frame", nil, listBody)
         toolbar:SetHeight(24)
@@ -4297,7 +4760,6 @@ function NPA:BuildOptionsPanel()
 
         local compactMode = false
         local filterText = ""
-        local ReflowCards
 
         local searchBox = panel:CreateSearchBox(toolbar, {
             width       = 210,
@@ -4555,6 +5017,42 @@ function NPA:BuildOptionsPanel()
             local prioBox = panel:PriorityChip(line1, pInfo)
             prioBox:SetPoint("LEFT", lbl, "RIGHT", 6, 0)
 
+            -- M3: Compact PetCC 161-cue engine badge on Retail petInCC rows
+            local ccBadge
+            if alert.legacyKey == "petInCC" and NPA.PetCC then
+                local ccSpellCount = CountPetCCSpells()
+                ccBadge = CreateFrame("Frame", nil, line1,
+                    BackdropTemplateMixin and "BackdropTemplate" or nil)
+                ccBadge:SetSize(72, 18)
+                ccBadge:SetPoint("LEFT", prioBox, "RIGHT", 5, 0)
+                ccBadge:EnableMouse(true)
+                if ccBadge.SetBackdrop then
+                    ccBadge:SetBackdrop({
+                        bgFile = "Interface\\Buttons\\WHITE8x8",
+                        edgeFile = "Interface\\Buttons\\WHITE8x8",
+                        tile = false, edgeSize = 1,
+                        insets = { left = 1, right = 1, top = 1, bottom = 1 },
+                    })
+                    ccBadge:SetBackdropColor(0.28, 0.65, 1.0, 0.14)
+                    ccBadge:SetBackdropBorderColor(0.28, 0.65, 1.0, 0.44)
+                end
+                local ccFS = ccBadge:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+                ccFS:SetPoint("CENTER", 0, 0)
+                ccFS:SetText(string_format(L["%d CC cues"], ccSpellCount))
+                ccFS:SetTextColor(0.62, 0.85, 1.0, 1)
+                panel:Reface(ccFS, 9, "")
+                ccBadge.label = ccFS
+                ccBadge:SetScript("OnEnter", function(s)
+                    GameTooltip:SetOwner(s, "ANCHOR_RIGHT")
+                    GameTooltip:SetText(L[alert.label], 1, 1, 1)
+                    GameTooltip:AddLine(string_format(
+                        L["Combat-safe engine alert (%d CC voice cues armed)"], ccSpellCount),
+                        0.68, 0.86, 1.0, true)
+                    GameTooltip:Show()
+                end)
+                ccBadge:SetScript("OnLeave", function() GameTooltip:Hide() end)
+            end
+
             -- Right side of Line 1 (anchored right-to-left)
             local rightAnchor
             local soundRefresh
@@ -4587,7 +5085,7 @@ function NPA:BuildOptionsPanel()
                     height   = 24,
                     tooltip  = L["Play voice cue"],
                     onClick  = function()
-                        PlaySoundFile(GetSoundPath(ClassAwareSoundName(k)), db.soundChannel or "Master")
+                        PlayPreviewSound(k)
                     end,
                 })
                 playBtn:SetPoint("RIGHT", line1, "RIGHT", 0, 0)
@@ -4786,6 +5284,7 @@ function NPA:BuildOptionsPanel()
                 editBox      = eb,
                 offsetBox    = yb,
                 resetBtn     = resetBtn,
+                ccBadge      = ccBadge,
                 paintPreview = PaintRowPreview,
                 refresh = function()
                     enSwitch:Refresh()
@@ -4833,7 +5332,7 @@ function NPA:BuildOptionsPanel()
             local listH = math_max(33, y > 0 and (y - rowGap) or 33)
             listHost:SetHeight(listH)
             local cardTotalH = alertsCard:FitHeight(24 + 6 + listH)
-            local totalH = topOffset + cardTotalH + 8
+            local totalH = topOffset + bannerOffset + cardTotalH + 8
             root:SetHeight(totalH)
             alertsT.scroll:SetContentHeight(totalH, true)
             RefreshPreviewRowSelection()
@@ -4841,15 +5340,18 @@ function NPA:BuildOptionsPanel()
 
         RefreshOffsetBoxes()
         RefreshMuteButton()
-        ReflowCards()
+        RefreshStatusBanner()
 
         local group = {
-            root               = root,
-            healSlider         = healSlider,
-            alertCards         = alertCards,
-            refreshOffsetBoxes = RefreshOffsetBoxes,
-            refreshMuteButton  = RefreshMuteButton,
-            reflow             = ReflowCards,
+            root                = root,
+            healSlider          = healSlider,
+            feedSeg             = feedSeg,
+            statusBanner        = statusBanner,
+            alertCards          = alertCards,
+            refreshOffsetBoxes  = RefreshOffsetBoxes,
+            refreshMuteButton   = RefreshMuteButton,
+            refreshStatusBanner = RefreshStatusBanner,
+            reflow              = ReflowCards,
         }
         dynamicByModule[mod] = group
         return group
@@ -4893,12 +5395,13 @@ function NPA:BuildOptionsPanel()
         NPA.activeAlertGroup = group
         refreshActiveOffsetBoxes = group.refreshOffsetBoxes
         if group.healSlider then group.healSlider:Refresh() end
+        if group.feedSeg then group.feedSeg:Refresh() end
         for _, entry in ipairs(group.alertCards) do
             entry.refresh()
         end
         group.refreshOffsetBoxes()
         group.refreshMuteButton()
-        group.reflow()
+        if group.refreshStatusBanner then group.refreshStatusBanner() else group.reflow() end
         UpdatePreview()
         panel:RefreshTheme()
     end
@@ -5022,12 +5525,24 @@ local function InvalidateEventCue(event, unit, _, spellID)
                 if unit ~= "pet" then return end
             elseif unit ~= "player" and unit ~= "pet" then
                 return
-            elseif event == "UNIT_SPELLCAST_SUCCEEDED"
-                and IsAccessible(spellID) and type(spellID) == "number"
-                and spellID ~= 209997 and spellID ~= 210000 then
-                return
+            elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
+                if IsAccessible(spellID) and type(spellID) == "number" then
+                    if spellID ~= 209997 and spellID ~= 210000 and spellID ~= 108503 and spellID ~= 18788 then
+                        return
+                    end
+                elseif unit == "pet" then
+                    local intent = pendingCue
+                    local mod = NPA.activeModule
+                    local alert = intent and mod and mod.alerts and mod.alerts[intent.index]
+                    if not alert or alert.legacyKey ~= "fakeDeath" then return end
+                end
             end
         end
+    elseif event == "SPELL_UPDATE_COOLDOWN" then
+        local intent = pendingCue
+        local mod = NPA.activeModule
+        local alert = intent and mod and mod.alerts and mod.alerts[intent.index]
+        if not alert or alert.legacyKey ~= "noPet" then return end
     elseif event == "PLAYER_SPECIALIZATION_CHANGED" then
         if not IsAccessible(unit) or unit ~= "player" then return end
     end
@@ -5060,7 +5575,7 @@ NPA:SetScript("OnEvent", function(self, event, ...)
         if event == "PLAYER_ENTERING_WORLD" or event == "PLAYER_LOGIN" then coreState.loggedOut = false end
     end
     if event == "PLAYER_REGEN_DISABLED" then
-        if coreState.testMode or coreState.testTicker then StopTestMode(); SetDisplaySlot(nil) end
+        if coreState.testMode or coreState.testTicker then StopTestMode(); SetDisplaySlot(nil, false, true) end
     end
 
     if event == "PLAYER_LOGIN" then
@@ -5088,7 +5603,7 @@ NPA:SetScript("OnEvent", function(self, event, ...)
         ResetCueEdges()
         _voiceStopCurrent()
         if mod and mod.ClearAllState then SafeCall("ClearAllState", mod.ClearAllState, mod) end
-        SetDisplaySlot(nil)
+        SetDisplaySlot(nil, false, true)
         if NPA.PetCC and SafeCall("PetCC", NPA.PetCC.Sync) then NPA._errors.PetCC = nil end
         return
     end
@@ -5108,14 +5623,14 @@ NPA:SetScript("OnEvent", function(self, event, ...)
             else
                 DeactivateCurrentModule()
                 if self.display then
-                    SetDisplaySlot(nil)
+                    SetDisplaySlot(nil, false, true)
                 end
                 if self.RefreshOptions then self.RefreshOptions(true) end
             end
         else
             local eventOk = CallModuleEvent(mod, db, event, ...)
             if not eventOk and self.display then
-                SetDisplaySlot(nil)
+                SetDisplaySlot(nil, false, true)
             end
         end
         ScheduleEvaluate()
@@ -5136,14 +5651,14 @@ NPA:SetScript("OnEvent", function(self, event, ...)
     if event == "PLAYER_ENTERING_WORLD" then
         ApplyDisplaySettings()
         local eventOk = CallModuleEvent(mod, db, event, ...)
-        if not eventOk then SetDisplaySlot(nil) end
+        if not eventOk then SetDisplaySlot(nil, false, true) end
         ScheduleEvaluate()
         return
     end
 
     local eventOk, handled = CallModuleEvent(mod, db, event, ...)
     if not eventOk then
-        SetDisplaySlot(nil)
+        SetDisplaySlot(nil, false, true)
     end
     if not handled then
         ScheduleEvaluate()
@@ -5172,4 +5687,29 @@ NPA:RegisterEvent("PLAYER_CAN_GLIDE_CHANGED")
 NPA:RegisterEvent("PLAYER_IS_GLIDING_CHANGED")
 NPA:RegisterEvent("PET_ATTACK_START")
 NPA:RegisterEvent("PET_ATTACK_STOP")
+NPA:RegisterEvent("PLAYER_TARGET_CHANGED")
 NPA:RegisterUnitEvent("UNIT_TARGET", "pet")
+
+-- Lightweight target-death listener: WoW RegisterUnitEvent accepts at most two units per frame,
+-- so UNIT_FLAGS("target") stays separate from NPA's ("player", "pet") filter and only schedules
+-- Evaluate when PetNotAttacking grace or alert is actually active.
+local targetFlagsFrame = CreateFrame("Frame")
+targetFlagsFrame:SetScript("OnEvent", function(_, event, unit)
+    if event ~= "UNIT_FLAGS" or not IsAccessible(unit) or unit ~= "target" then return end
+    local mod = NPA.activeModule
+    if not mod or not NPA.db or not NPA.db.enabled then return end
+    local nas = NPA.notAttackingState
+    local activeIdx = coreState.currentMessage
+    local activeAlert = type(activeIdx) == "number" and mod.alerts and mod.alerts[activeIdx]
+    local isNotAttacking = activeAlert and activeAlert.legacyKey == "petNotAttacking"
+    if (nas and nas.petNotAttackingStartTime ~= nil) or isNotAttacking then
+        if isNotAttacking and pendingCue then
+            coreState.cueEvidenceInvalid = true
+            pendingCue = nil
+            NPA.CancelDeferred("cue")
+        end
+        ScheduleEvaluate()
+    end
+end)
+targetFlagsFrame:RegisterUnitEvent("UNIT_FLAGS", "target")
+NPA.targetFlagsFrame = targetFlagsFrame

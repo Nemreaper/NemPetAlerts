@@ -31,7 +31,9 @@ Talents.Register(TALENT_LONE_WOLF, LONE_WOLF_NODE, LONE_WOLF_ENTRY, { LONE_WOLF_
 
 -- Blizzard's PetHappiness.lua: 1 Unhappy, 2 Content, 3 Happy.
 local HAPPINESS_UNHAPPY = 1
+local HAPPINESS_CONTENT = 2
 local HAPPINESS_HAPPY   = 3
+local LOW_AMMO_THRESHOLD = 200
 
 -- State
 local state = {
@@ -40,18 +42,19 @@ local state = {
 
 -- Alert Definitions
 local ALERTS = {
-    { key = "petDead",         label = "Pet Died",             text = "* PET DIED *",              defaultColor = { r=1.0,    g=0.2039, b=0.1569 }, yOffset =  50, defaultSound = "Hunter: Pet Died",          soundLabel = "Pet Died",            priority = NPA.VOICE_PRIO_CRITICAL },
-    { key = "noPet",           label = "Call Pet",             text = "* CALL PET *",              defaultColor = { r=0.9098, g=0.4118, b=0.0    }, yOffset =   0, defaultSound = "Hunter: Call Pet",          soundLabel = "Call Pet",            priority = NPA.VOICE_PRIO_CRITICAL },
-    { key = "tauntAuto",       label = "Pet Taunt Autocast",   text = "* TURN OFF PET TAUNT *",    defaultColor = { r=0.9059, g=0.2667, b=1.0    }, yOffset = -50, defaultSound = "Hunter: Toggle Pet Taunt",  soundLabel = "Pet Taunt Autocast",  priority = NPA.VOICE_PRIO_NORMAL },
-    { key = "petInCC",    label = "Pet In CC",            text = "* PET IN CC *",             defaultColor = { r=0.2824, g=0.6549, b=1.0    }, yOffset = -75, defaultSound = "Hunter: Pet in CC",         soundLabel = "Pet CC",              priority = NPA.VOICE_PRIO_HIGH },
-    { key = "healPet",         label = "Heal Pet",             text = "* HEAL PET *",              defaultColor = { r=0.1882, g=1.0,    b=0.3098 }, yOffset =  25, defaultSound = "Hunter: Heal Pet",          soundLabel = "Heal Pet",            noSound = true },
-    { key = "petPassive",      label = "Pet On Passive",       text = "* PET ON PASSIVE *",        defaultColor = { r=1.0,    g=0.5843, b=0.1333 }, yOffset = -25, defaultSound = "Hunter: Pet on Passive",    soundLabel = "Pet On Passive",      priority = NPA.VOICE_PRIO_NORMAL },
-    { key = "petNotAttacking", label = "Pet Not Attacking",    text = "* PET NOT ATTACKING *",     defaultColor = { r=1.0,    g=0.8588, b=0.0    }, yOffset = -50, defaultSound = "Hunter: Pet Not Attacking", soundLabel = "Pet Not Attacking",   priority = NPA.VOICE_PRIO_HIGH },
-    { key = "feedPet",         label = "Feed Pet",             text = "* FEED PET *",              defaultColor = { r=0.4588, g=0.8510, b=0.8039 }, yOffset = -25, defaultSound = "Hunter: Feed Pet",          soundLabel = "Feed Pet",            priority = NPA.VOICE_PRIO_NORMAL },
+    { key = "petDead",         label = "Pet Died",             text = "* PET DIED *",              defaultColor = { r=1.0,    g=0.2039, b=0.1569 }, yOffset = 112, defaultSound = "Hunter: Pet Died",          soundLabel = "Pet Died",            priority = NPA.VOICE_PRIO_CRITICAL },
+    { key = "noPet",           label = "Call Pet",             text = "* CALL PET *",              defaultColor = { r=0.9098, g=0.4118, b=0.0    }, yOffset =  56, defaultSound = "Hunter: Call Pet",          soundLabel = "Call Pet",            priority = NPA.VOICE_PRIO_CRITICAL },
+    { key = "tauntAuto",       label = "Pet Taunt Autocast",   text = "* TURN OFF PET TAUNT *",    defaultColor = { r=0.9059, g=0.2667, b=1.0    }, yOffset =  28, defaultSound = "Hunter: Toggle Pet Taunt",  soundLabel = "Pet Taunt Autocast",  priority = NPA.VOICE_PRIO_HIGH },
+    { key = "petInCC",    label = "Pet In CC",            text = "* PET IN CC *",             defaultColor = { r=0.2824, g=0.6549, b=1.0    }, yOffset = -56, defaultSound = "Hunter: Pet in CC",         soundLabel = "Pet CC",              priority = NPA.VOICE_PRIO_CRITICAL },
+    { key = "healPet",         label = "Heal Pet",             text = "* HEAL PET *",              defaultColor = { r=0.1882, g=1.0,    b=0.3098 }, yOffset =  84, defaultSound = "Hunter: Heal Pet",          soundLabel = "Heal Pet",            noSound = true },
+    { key = "petPassive",      label = "Pet On Passive",       text = "* PET ON PASSIVE *",        defaultColor = { r=1.0,    g=0.5843, b=0.1333 }, yOffset =   0, defaultSound = "Hunter: Pet on Passive",    soundLabel = "Pet On Passive",      priority = NPA.VOICE_PRIO_LOW },
+    { key = "petNotAttacking", label = "Pet Not Attacking",    text = "* PET NOT ATTACKING *",     defaultColor = { r=1.0,    g=0.8588, b=0.0    }, yOffset = -28, defaultSound = "Hunter: Pet Not Attacking", soundLabel = "Pet Not Attacking",   priority = NPA.VOICE_PRIO_HIGH },
+    { key = "feedPet",         label = "Feed Pet",             text = "* FEED PET *",              defaultColor = { r=0.4588, g=0.8510, b=0.8039 }, yOffset = 140, defaultSound = "Hunter: Feed Pet",          soundLabel = "Feed Pet",            priority = NPA.VOICE_PRIO_LOW },
+    { key = "lowAmmo",         label = "Low Ammo",             text = "* LOW AMMO *",              defaultColor = { r=1.0,    g=0.65,   b=0.2    }, yOffset = 168, defaultSound = "Hunter: Low Ammo",          soundLabel = "Low Ammo",            priority = NPA.VOICE_PRIO_LOW },
 }
 
 -- Test Slots
-local TEST_SLOTS = { [1]=true, [2]=true, [3]=true, [4]=true, [5]=true, [6]=true }
+local TEST_SLOTS = { [1]=true, [2]=true, [3]=true, [4]=true, [5]=true, [6]=true, [7]=true, [8]=true, [9]=true }
 
 -- Defaults
 local DEFAULTS = {
@@ -77,6 +80,10 @@ local DEFAULTS = {
     feedPetEnabled              = true,
     feedPetSoundEnabled         = true,
     feedPetSoundName            = "Hunter: Feed Pet",
+    feedPetThreshold            = 1,
+    lowAmmoEnabled              = false,
+    lowAmmoSoundEnabled         = true,
+    lowAmmoSoundName            = "Hunter: Low Ammo",
 }
 
 -- Growl Detection
@@ -118,12 +125,49 @@ local function PetNeedsFeeding()
     if NPA.PetAlive() ~= true then return false end
     if NPA.ReadBoolean(InCombatLockdown) ~= false then return false end
     if IsHunterPet() ~= true then return false end
-    if ReadPetHappiness() ~= HAPPINESS_UNHAPPY then return false end
+    local happiness = ReadPetHappiness()
+    if happiness == nil then return false end
+    local threshold = (NPA.db and NPA.db.feedPetThreshold == HAPPINESS_CONTENT)
+        and HAPPINESS_CONTENT or HAPPINESS_UNHAPPY
+    if happiness > threshold then return false end
     for _, read in ipairs({ { IsMounted }, { UnitOnTaxi, "player" }, { UnitInVehicle, "player" },
         { UnitIsDeadOrGhost, "player" } }) do
         if NPA.ReadBoolean(read[1], read[2]) ~= false then return false end
     end
     return NPA.UnitHasAuraSpell("pet", "HELPFUL", SPELL_FEED_PET_EFFECT) == false
+end
+
+local function HunterNeedsAmmo()
+    if NPA.ReadBoolean(InCombatLockdown) ~= false then return false end
+    for _, read in ipairs({ { IsMounted }, { UnitOnTaxi, "player" }, { UnitInVehicle, "player" },
+        { UnitIsDeadOrGhost, "player" } }) do
+        if NPA.ReadBoolean(read[1], read[2]) ~= false then return false end
+    end
+    local unitUsesAmmo = rawget(_G, "UnitUsesAmmo")
+    if type(unitUsesAmmo) == "function" then
+        if NPA.ReadBoolean(unitUsesAmmo, "player") ~= true then return false end
+    end
+    local ammoSlot = rawget(_G, "INVSLOT_AMMO")
+    if type(ammoSlot) ~= "number" then ammoSlot = 0 end
+    local getSlotCount = rawget(_G, "GetInventoryItemCount")
+    if type(getSlotCount) ~= "function" then return false end
+    local okCount, count = pcall(getSlotCount, "player", ammoSlot)
+    if not okCount or not IsAccessible(count) or type(count) ~= "number" or count < 0 then
+        return false
+    end
+    local getSlotItemID = rawget(_G, "GetInventoryItemID")
+    local cItem = rawget(_G, "C_Item")
+    local getItemCount = type(cItem) == "table" and cItem.GetItemCount
+    if type(getSlotItemID) == "function" and type(getItemCount) == "function" then
+        local okID, itemID = pcall(getSlotItemID, "player", ammoSlot)
+        if okID and IsAccessible(itemID) and type(itemID) == "number" and itemID > 0 then
+            local okBag, bagCount = pcall(getItemCount, itemID)
+            if okBag and IsAccessible(bagCount) and type(bagCount) == "number" and bagCount > count then
+                count = bagCount
+            end
+        end
+    end
+    return count < LOW_AMMO_THRESHOLD
 end
 
 -- Module Table
@@ -136,6 +180,7 @@ local HunterForever = {
     defaults          = DEFAULTS,
     state             = state,
     hasHealPet        = true,
+    hasFeedPet        = true,
     healPetAlertIndex = 5,
 
     extraEvents = {
@@ -144,6 +189,8 @@ local HunterForever = {
         "PET_BAR_UPDATE_USABLE",
         "PET_UI_UPDATE",
         "GROUP_ROSTER_UPDATE",
+        "BAG_UPDATE_DELAYED",
+        "PLAYER_EQUIPMENT_CHANGED",
     },
 
     extraUnitEvents = {
@@ -155,6 +202,7 @@ local HunterForever = {
         { "UNIT_HEALTH", "pet" },
         { "UNIT_MAXHEALTH", "pet" },
         { "UNIT_HAPPINESS", "pet" },
+        { "UNIT_INVENTORY_CHANGED", "player" },
     },
 }
 
@@ -190,6 +238,7 @@ function HunterForever:GetHighestPriorityAlert(db)
             state.petResurrecting = false
             NPA.checkEvidence.petDead = false
             NPA.checkEvidence.noPet = false
+            if Check("lowAmmo", db.lowAmmoEnabled, HunterNeedsAmmo) then return 9 end
             return nil
         end
         if loneWolf == nil then
@@ -197,10 +246,12 @@ function HunterForever:GetHighestPriorityAlert(db)
             if state.petResurrecting then NPA.unknownChecks.petDead = true end
             return nil
         end
-        if db.petDeadEnabled and state.petResurrecting then return 1 end
+        if db.petDeadEnabled and state.petResurrecting and not NPA.ShouldSuppressNoPet() then return 1 end
         if db.noPetEnabled and not NPA.ShouldSuppressNoPet() then
-            return CallPetSlot()
+            local slot = CallPetSlot()
+            if slot then return slot end
         end
+        if Check("lowAmmo", db.lowAmmoEnabled, HunterNeedsAmmo) then return 9 end
         return nil
     end
 
@@ -215,9 +266,10 @@ function HunterForever:GetHighestPriorityAlert(db)
     end
     if Check("tauntAuto",       db.tauntAutoEnabled,       ShouldWarnTauntAutocast) then return 3 end
     if Check("petInCC",         db.petInCCEnabled,         NPA.PetIsCC)             then return 4 end
-    if Check("petPassive",      db.petPassiveEnabled,      NPA.PetIsPassive)        then return 6 end
     if Check("petNotAttacking", db.petNotAttackingEnabled, NPA.PetNotAttacking)     then return 7 end
+    if Check("petPassive",      db.petPassiveEnabled,      NPA.PetIsPassive)        then return 6 end
     if Check("feedPet",         db.feedPetEnabled,         PetNeedsFeeding)         then return 8 end
+    if Check("lowAmmo",         db.lowAmmoEnabled,         HunterNeedsAmmo)         then return 9 end
     if Check("healPet",         db.healPetEnabled,         NPA.PetNeedsHealing)     then return 5 end
 
     return nil

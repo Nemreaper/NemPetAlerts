@@ -17,12 +17,12 @@ local state = {
 
 -- Alert Definitions
 local ALERTS = {
-    { key = "petDead",         label = "Water Ele Died",          text = "* WATER ELE DIED *",          defaultColor = { r=1.0,    g=0.2039, b=0.1569 }, yOffset =  50, defaultSound = "Mage: Water Ele Died",          soundLabel = "Water Ele Died",          priority = NPA.VOICE_PRIO_CRITICAL },
-    { key = "noPet",           label = "Summon Water Ele",        text = "* SUMMON WATER ELE *",        defaultColor = { r=0.9098, g=0.4118, b=0.0    }, yOffset =   0, defaultSound = "Mage: Summon Water Ele",        soundLabel = "Summon Water Ele",        priority = NPA.VOICE_PRIO_CRITICAL },
-    { key = "petInCC",    label = "Water Ele In CC",         text = "* WATER ELE IN CC *",         defaultColor = { r=0.2824, g=0.6549, b=1.0    }, yOffset = -75, defaultSound = "Mage: Water Ele in CC",         soundLabel = "Water Ele CC",            priority = NPA.VOICE_PRIO_HIGH },
-    { key = "healPet",         label = "Water Ele Health Low",    text = "* WATER ELE HEALTH LOW *",    defaultColor = { r=0.1882, g=1.0,    b=0.3098 }, yOffset =  25, defaultSound = "Mage: Water Ele Health Low",    soundLabel = "Water Ele Health Low",    noSound = true },
-    { key = "petPassive",      label = "Water Ele On Passive",    text = "* WATER ELE ON PASSIVE *",    defaultColor = { r=1.0,    g=0.5843, b=0.1333 }, yOffset = -25, defaultSound = "Mage: Water Ele on Passive",    soundLabel = "Water Ele On Passive",    priority = NPA.VOICE_PRIO_NORMAL },
-    { key = "petNotAttacking", label = "Water Ele Not Attacking", text = "* WATER ELE NOT ATTACKING *", defaultColor = { r=1.0,    g=0.8588, b=0.0    }, yOffset = -50, defaultSound = "Mage: Water Ele Not Attacking", soundLabel = "Water Ele Not Attacking", priority = NPA.VOICE_PRIO_HIGH },
+    { key = "petDead",         label = "Water Ele Died",          text = "* WATER ELE DIED *",          defaultColor = { r=1.0,    g=0.2039, b=0.1569 }, yOffset =  84, defaultSound = "Mage: Water Ele Died",          soundLabel = "Water Ele Died",          priority = NPA.VOICE_PRIO_CRITICAL },
+    { key = "noPet",           label = "Summon Water Ele",        text = "* SUMMON WATER ELE *",        defaultColor = { r=0.9098, g=0.4118, b=0.0    }, yOffset =  28, defaultSound = "Mage: Summon Water Ele",        soundLabel = "Summon Water Ele",        priority = NPA.VOICE_PRIO_CRITICAL },
+    { key = "petInCC",    label = "Water Ele In CC",         text = "* WATER ELE IN CC *",         defaultColor = { r=0.2824, g=0.6549, b=1.0    }, yOffset = -56, defaultSound = "Mage: Water Ele in CC",         soundLabel = "Water Ele CC",            priority = NPA.VOICE_PRIO_CRITICAL },
+    { key = "healPet",         label = "Water Ele Health Low",    text = "* WATER ELE HEALTH LOW *",    defaultColor = { r=0.1882, g=1.0,    b=0.3098 }, yOffset =  56, defaultSound = "Mage: Water Ele Health Low",    soundLabel = "Water Ele Health Low",    noSound = true },
+    { key = "petPassive",      label = "Water Ele On Passive",    text = "* WATER ELE ON PASSIVE *",    defaultColor = { r=1.0,    g=0.5843, b=0.1333 }, yOffset =   0, defaultSound = "Mage: Water Ele on Passive",    soundLabel = "Water Ele On Passive",    priority = NPA.VOICE_PRIO_LOW },
+    { key = "petNotAttacking", label = "Water Ele Not Attacking", text = "* WATER ELE NOT ATTACKING *", defaultColor = { r=1.0,    g=0.8588, b=0.0    }, yOffset = -28, defaultSound = "Mage: Water Ele Not Attacking", soundLabel = "Water Ele Not Attacking", priority = NPA.VOICE_PRIO_HIGH },
 }
 
 -- Test Slots
@@ -39,7 +39,7 @@ local DEFAULTS = {
     petInCCEnabled         = true,
     petInCCSoundEnabled    = true,
     petInCCSoundName       = "Mage: Water Ele in CC",
-    healPetEnabled              = true,
+    healPetEnabled              = false,
     petPassiveEnabled           = true,
     petPassiveSoundEnabled      = true,
     petPassiveSoundName         = "Mage: Water Ele on Passive",
@@ -113,12 +113,12 @@ function MageFrost:GetHighestPriorityAlert(db)
             return 1
         end
         if Check("petInCC",         db.petInCCEnabled,         NPA.PetIsCC)         then return 3 end
-        if Check("petPassive",      db.petPassiveEnabled,      NPA.PetIsPassive)    then return 5 end
         if Check("petNotAttacking", db.petNotAttackingEnabled, NPA.PetNotAttacking) then return 6 end
+        if Check("petPassive",      db.petPassiveEnabled,      NPA.PetIsPassive)    then return 5 end
         if Check("healPet",         db.healPetEnabled,         NPA.PetNeedsHealing) then return 4 end
         return nil
     else
-        if db.petDeadEnabled and state.petResurrecting then return 1 end
+        if db.petDeadEnabled and state.petResurrecting and not NPA.ShouldSuppressNoPet() then return 1 end
         if db.noPetEnabled and not NPA.ShouldSuppressNoPet() then
             return 2
         end

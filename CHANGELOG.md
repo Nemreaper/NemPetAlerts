@@ -2,6 +2,25 @@
 
 ---
 
+## v12.1.23 — December 20, 2026
+
+### Pet Detection, Dungeon Taunt & Performance
+
+- **Separated default HUD position from Nem: DPS Alerts.** Moved the default Pet HUD vertical offset to `y=265` (`PetCC` single-mode `-75`), with untouched-default migration clearing `NemDpsAlerts` at `y=115`.
+- **Smarter passive and not-attacking gates.** Suppressed `petPassive` while your pet has a target or while in Arena/PvP, and gated `PetNotAttacking` on a valid living hostile target so it clears immediately on target death.
+- **Expanded dungeon and raid taunt eligibility.** 2–4 player party and raid dungeon/raid groups with an active tank now qualify for pet taunt warnings, closing mid-dungeon disconnect gaps.
+- **Zero-CPU health pulse animation.** Replaced the `healFlashTicker` `OnUpdate` loop with a C++ `AnimationGroup` health pulse.
+- **Sacrifice grace, Raise Dead gate, and class defaults.** Added a 1.5-second cast grace for Warlock `Grimoire of Sacrifice` and WoW Forever `Demonic Sacrifice`, gated Unholy Death Knight `Raise Dead` on its 30-second cooldown, and defaulted `healPet` off for Frost Mage and Unholy Death Knight.
+
+### WoW Forever & 11-Locale Voice Audio
+
+- **Configurable Feed Pet threshold and opt-in supply alerts.** Added a configurable WoW Forever Hunter `Feed Pet` happiness threshold (`1` Unhappy / `2` Content) plus opt-in out-of-combat Hunter `Low Ammo` and Warlock `Low Soul Shards` alerts with dedicated ElevenLabs voice audio across all 11 supported locales (including Traditional Chinese `Feed Pet`).
+
+### Voice Coordination, Stack Layout & Profiles
+
+- **CRITICAL-protected 4-addon voice coordination.** Added cross-suite 4-addon voice coordination and intra-addon priority preemption.
+- **HUD and framework polish.** Updated to a `28px` deduplicated stack, loadout status banners, and phase-locked `NemFramework` breathing, mover, and preview motion with built-in bounded DEFLATE profile import.
+
 ## v12.1.22 — December 19, 2026
 
 ### Reliability & Combat Stability

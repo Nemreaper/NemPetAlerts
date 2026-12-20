@@ -39,9 +39,9 @@ local GROUP_KEY         = "cc"
 local FILTER            = "CROWD_CONTROL|HARMFUL"
 local ALERT_KEY         = "petInCC"
 local ELEMENT_SIZE      = 20
--- One row above the shared single position. Any ordinary alert can be on that row at the
--- same moment, and two texts on one point are unreadable.
-local SINGLE_POSITION_Y = 0
+-- Below the ordinary (-25) and health (-50) collapsed rows so single-position PetCC
+-- never collides with Pet alerts or sibling addons.
+local SINGLE_POSITION_Y = -75
 -- Inside instanced PvE a registration made in combat raises a blocked action instead of
 -- failing, and pcall does not catch that.
 local SOUND_SAFE_INSTANCES = { none = true, pvp = true, arena = true }
@@ -409,6 +409,10 @@ function PetCC.IsActive()
     return state.container ~= nil and not state.failed
 end
 
+function PetCC.CueCount()
+    return #state.soundIDs
+end
+
 function PetCC.Status()
     return "engine=" .. tostring(PetCC.IsActive())
         .. "  armed=" .. tostring(state.shown)
@@ -431,9 +435,14 @@ events:SetScript("OnEvent", function(_, event, arg1)
         state.preview = arg1 ~= true
     elseif event == "UNIT_PET" then
         RefreshOccupant()
+    elseif (event == "PLAYER_ENTERING_WORLD" or event == "PLAYER_REGEN_ENABLED")
+        and #state.soundIDs == 0 and state.soundFailures > 0 then
+        state.soundFailures = 0
+        state.soundSig = nil
     end
     if NPA.SafeCall("PetCC", PetCC.Sync) then NPA._errors.PetCC = nil end
 end)
 pcall(events.RegisterEvent, events, "AURA_DATA_PROVIDER_SWITCH")
+pcall(events.RegisterEvent, events, "PLAYER_ENTERING_WORLD")
 pcall(events.RegisterEvent, events, "PLAYER_REGEN_ENABLED")
 pcall(events.RegisterUnitEvent, events, "UNIT_PET", "player")

@@ -21,18 +21,18 @@ local state = {
 
 -- Alert Definitions
 local ALERTS = {
-    { key = "petDead",         label = "Pet Died",             text = "* PET DIED *",              defaultColor = { r=1.0,    g=0.2039, b=0.1569 }, yOffset =  50, defaultSound = "Hunter: Pet Died",          soundLabel = "Pet Died",            priority = NPA.VOICE_PRIO_CRITICAL },
-    { key = "fakeDeath",       label = "Wake Up Pet",          text = "* WAKE UP PET *",           defaultColor = { r=0.6980, g=0.3333, b=1.0    }, yOffset = -25, defaultSound = "Hunter: Wake Up Pet",       soundLabel = "Wake Up Pet",         priority = NPA.VOICE_PRIO_HIGH },
-    { key = "noPet",           label = "Call Pet",             text = "* CALL PET *",              defaultColor = { r=0.9098, g=0.4118, b=0.0    }, yOffset =   0, defaultSound = "Hunter: Call Pet",          soundLabel = "Call Pet",            priority = NPA.VOICE_PRIO_CRITICAL },
-    { key = "tauntAuto",       label = "Pet Taunt Autocast",   text = "* TURN OFF PET TAUNT *",    defaultColor = { r=0.9059, g=0.2667, b=1.0    }, yOffset = -50, defaultSound = "Hunter: Toggle Pet Taunt",  soundLabel = "Pet Taunt Autocast",  priority = NPA.VOICE_PRIO_NORMAL },
-    { key = "petInCC",    label = "Pet In CC",            text = "* PET IN CC *",             defaultColor = { r=0.2824, g=0.6549, b=1.0    }, yOffset = -75, defaultSound = "Hunter: Pet in CC",         soundLabel = "Pet CC",              priority = NPA.VOICE_PRIO_HIGH },
-    { key = "healPet",         label = "Heal Pet",             text = "* HEAL PET *",              defaultColor = { r=0.1882, g=1.0,    b=0.3098 }, yOffset =  25, defaultSound = "Hunter: Heal Pet",          soundLabel = "Heal Pet",            noSound = true },
-    { key = "petPassive",      label = "Pet On Passive",       text = "* PET ON PASSIVE *",        defaultColor = { r=1.0,    g=0.5843, b=0.1333 }, yOffset = -25, defaultSound = "Hunter: Pet on Passive",    soundLabel = "Pet On Passive",      priority = NPA.VOICE_PRIO_NORMAL },
-    { key = "petNotAttacking", label = "Pet Not Attacking",    text = "* PET NOT ATTACKING *",     defaultColor = { r=1.0,    g=0.8588, b=0.0    }, yOffset = -50, defaultSound = "Hunter: Pet Not Attacking", soundLabel = "Pet Not Attacking",   priority = NPA.VOICE_PRIO_HIGH },
+    { key = "petDead",         label = "Pet Died",             text = "* PET DIED *",              defaultColor = { r=1.0,    g=0.2039, b=0.1569 }, yOffset = 112, defaultSound = "Hunter: Pet Died",          soundLabel = "Pet Died",            priority = NPA.VOICE_PRIO_CRITICAL },
+    { key = "fakeDeath",       label = "Wake Up Pet",          text = "* WAKE UP PET *",           defaultColor = { r=0.7608, g=0.4471, b=1.0    }, yOffset = 140, defaultSound = "Hunter: Wake Up Pet",       soundLabel = "Wake Up Pet",         priority = NPA.VOICE_PRIO_HIGH },
+    { key = "noPet",           label = "Call Pet",             text = "* CALL PET *",              defaultColor = { r=0.9098, g=0.4118, b=0.0    }, yOffset =  56, defaultSound = "Hunter: Call Pet",          soundLabel = "Call Pet",            priority = NPA.VOICE_PRIO_CRITICAL },
+    { key = "tauntAuto",       label = "Pet Taunt Autocast",   text = "* TURN OFF PET TAUNT *",    defaultColor = { r=0.9059, g=0.2667, b=1.0    }, yOffset =  28, defaultSound = "Hunter: Toggle Pet Taunt",  soundLabel = "Pet Taunt Autocast",  priority = NPA.VOICE_PRIO_HIGH },
+    { key = "petInCC",    label = "Pet In CC",            text = "* PET IN CC *",             defaultColor = { r=0.2824, g=0.6549, b=1.0    }, yOffset = -56, defaultSound = "Hunter: Pet in CC",         soundLabel = "Pet CC",              priority = NPA.VOICE_PRIO_CRITICAL },
+    { key = "healPet",         label = "Heal Pet",             text = "* HEAL PET *",              defaultColor = { r=0.1882, g=1.0,    b=0.3098 }, yOffset =  84, defaultSound = "Hunter: Heal Pet",          soundLabel = "Heal Pet",            noSound = true },
+    { key = "petPassive",      label = "Pet On Passive",       text = "* PET ON PASSIVE *",        defaultColor = { r=1.0,    g=0.5843, b=0.1333 }, yOffset =   0, defaultSound = "Hunter: Pet on Passive",    soundLabel = "Pet On Passive",      priority = NPA.VOICE_PRIO_LOW },
+    { key = "petNotAttacking", label = "Pet Not Attacking",    text = "* PET NOT ATTACKING *",     defaultColor = { r=1.0,    g=0.8588, b=0.0    }, yOffset = -28, defaultSound = "Hunter: Pet Not Attacking", soundLabel = "Pet Not Attacking",   priority = NPA.VOICE_PRIO_HIGH },
 }
 
 -- Test Slots
-local TEST_SLOTS = { [1]=true, [2]=true, [3]=true, [4]=true, [5]=true, [6]=true }
+local TEST_SLOTS = { [1]=true, [2]=true, [3]=true, [4]=true, [5]=true, [6]=true, [7]=true, [8]=true }
 
 -- Defaults
 local DEFAULTS = {
@@ -146,7 +146,7 @@ end
 -- GetHighestPriorityAlert
 function HunterSurvival:GetHighestPriorityAlert(db)
     if not NPA.PetExists() then
-        if db.petDeadEnabled and state.petResurrecting then return 1 end
+        if db.petDeadEnabled and state.petResurrecting and not NPA.ShouldSuppressNoPet() then return 1 end
         if db.noPetEnabled and not NPA.ShouldSuppressNoPet() then
             return 3
         end
@@ -165,8 +165,8 @@ function HunterSurvival:GetHighestPriorityAlert(db)
     if Check("fakeDeath",       db.fakeDeathEnabled,       PetHasPlayDead)          then return 2 end
     if Check("tauntAuto",       db.tauntAutoEnabled,       ShouldWarnTauntAutocast) then return 4 end
     if Check("petInCC",         db.petInCCEnabled,         NPA.PetIsCC)             then return 5 end
-    if Check("petPassive",      db.petPassiveEnabled,      NPA.PetIsPassive)        then return 7 end
     if Check("petNotAttacking", db.petNotAttackingEnabled, NPA.PetNotAttacking)     then return 8 end
+    if Check("petPassive",      db.petPassiveEnabled,      NPA.PetIsPassive)        then return 7 end
     if Check("healPet",         db.healPetEnabled,         NPA.PetNeedsHealing)     then return 6 end
 
     return nil
@@ -212,12 +212,19 @@ function HunterSurvival:OnEvent(db, event, ...)
         local unitTarget, _, spellID = ...
         if unitTarget ~= "pet" and unitTarget ~= "player" then return true end
         if issecretvalue(spellID) or type(spellID) ~= "number" then
-            state.petFakeDeathActive = nil
-            state.feignPending = false
-            state.wakeOverrideUntil = 0
-            NPA.CancelDeferred("wake")
-            NPA.CancelDeferred("feign-settle")
-            NPA.Evaluate()
+            if unitTarget == "player" then
+                state.petFakeDeathActive = nil
+                state.feignPending = false
+                state.wakeOverrideUntil = 0
+                NPA.CancelDeferred("wake")
+                NPA.CancelDeferred("feign-settle")
+                NPA.Evaluate()
+            elseif state.wakeOverrideUntil <= GetTime() then
+                state.petFakeDeathActive = nil
+                state.feignPending = false
+                NPA.CancelDeferred("feign-settle")
+                NPA.Evaluate()
+            end
             return true
         end
         if spellID == SPELL_PLAY_DEAD then

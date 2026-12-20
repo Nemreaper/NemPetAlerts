@@ -63,18 +63,19 @@ local state = {
 
 -- Alert Definitions
 local ALERTS = {
-    { key = "petDead",         label = "Demon Died",             text = "* DEMON DIED *",             defaultColor = { r=1.0,    g=0.2039, b=0.1569 }, yOffset =  50, defaultSound = "Warlock: Demon Died",          soundLabel = "Demon Died",          priority = NPA.VOICE_PRIO_CRITICAL },
-    { key = "sacrificeDemon",       label = "Sacrifice Demon",        text = "* SACRIFICE DEMON *",        defaultColor = { r=0.6980, g=0.3333, b=1.0    }, yOffset = -25, defaultSound = "Warlock: Sacrifice Demon",     soundLabel = "Sacrifice Demon",     priority = NPA.VOICE_PRIO_HIGH },
-    { key = "noPet",           label = "Summon Demon",           text = "* SUMMON DEMON *",           defaultColor = { r=0.9098, g=0.4118, b=0.0    }, yOffset =   0, defaultSound = "Warlock: Summon Demon",        soundLabel = "Summon Demon",        priority = NPA.VOICE_PRIO_CRITICAL },
-    { key = "tauntAuto",       label = "Demon Taunt Autocast",   text = "* TURN OFF DEMON TAUNT *",   defaultColor = { r=0.9059, g=0.2667, b=1.0    }, yOffset = -50, defaultSound = "Warlock: Toggle Demon Taunt",  soundLabel = "Demon Taunt",         priority = NPA.VOICE_PRIO_NORMAL },
-    { key = "petInCC",    label = "Demon In CC",            text = "* DEMON IN CC *",            defaultColor = { r=0.2824, g=0.6549, b=1.0    }, yOffset = -75, defaultSound = "Warlock: Demon in CC",         soundLabel = "Demon CC",            priority = NPA.VOICE_PRIO_HIGH },
-    { key = "healPet",         label = "Heal Demon",             text = "* HEAL DEMON *",             defaultColor = { r=0.1882, g=1.0,    b=0.3098 }, yOffset =  25, defaultSound = "Warlock: Heal Demon",          soundLabel = "Heal Demon",          noSound = true },
-    { key = "petPassive",      label = "Demon On Passive",       text = "* DEMON ON PASSIVE *",       defaultColor = { r=1.0,    g=0.5843, b=0.1333 }, yOffset = -25, defaultSound = "Warlock: Demon on Passive",    soundLabel = "Demon On Passive",    priority = NPA.VOICE_PRIO_NORMAL },
-    { key = "petNotAttacking", label = "Demon Not Attacking",    text = "* DEMON NOT ATTACKING *",    defaultColor = { r=1.0,    g=0.8588, b=0.0    }, yOffset = -50, defaultSound = "Warlock: Demon Not Attacking", soundLabel = "Demon Not Attacking", priority = NPA.VOICE_PRIO_HIGH },
+    { key = "petDead",         label = "Demon Died",             text = "* DEMON DIED *",             defaultColor = { r=1.0,    g=0.2039, b=0.1569 }, yOffset = 112, defaultSound = "Warlock: Demon Died",          soundLabel = "Demon Died",          priority = NPA.VOICE_PRIO_CRITICAL },
+    { key = "sacrificeDemon",       label = "Sacrifice Demon",        text = "* SACRIFICE DEMON *",        defaultColor = { r=0.7608, g=0.4471, b=1.0    }, yOffset = 140, defaultSound = "Warlock: Sacrifice Demon",     soundLabel = "Sacrifice Demon",     priority = NPA.VOICE_PRIO_NORMAL },
+    { key = "noPet",           label = "Summon Demon",           text = "* SUMMON DEMON *",           defaultColor = { r=0.9098, g=0.4118, b=0.0    }, yOffset =  56, defaultSound = "Warlock: Summon Demon",        soundLabel = "Summon Demon",        priority = NPA.VOICE_PRIO_CRITICAL },
+    { key = "tauntAuto",       label = "Demon Taunt Autocast",   text = "* TURN OFF DEMON TAUNT *",   defaultColor = { r=0.9059, g=0.2667, b=1.0    }, yOffset =  28, defaultSound = "Warlock: Toggle Demon Taunt",  soundLabel = "Demon Taunt",         priority = NPA.VOICE_PRIO_HIGH },
+    { key = "petInCC",    label = "Demon In CC",            text = "* DEMON IN CC *",            defaultColor = { r=0.2824, g=0.6549, b=1.0    }, yOffset = -56, defaultSound = "Warlock: Demon in CC",         soundLabel = "Demon CC",            priority = NPA.VOICE_PRIO_CRITICAL },
+    { key = "healPet",         label = "Heal Demon",             text = "* HEAL DEMON *",             defaultColor = { r=0.1882, g=1.0,    b=0.3098 }, yOffset =  84, defaultSound = "Warlock: Heal Demon",          soundLabel = "Heal Demon",          noSound = true },
+    { key = "petPassive",      label = "Demon On Passive",       text = "* DEMON ON PASSIVE *",       defaultColor = { r=1.0,    g=0.5843, b=0.1333 }, yOffset =   0, defaultSound = "Warlock: Demon on Passive",    soundLabel = "Demon On Passive",    priority = NPA.VOICE_PRIO_LOW },
+    { key = "petNotAttacking", label = "Demon Not Attacking",    text = "* DEMON NOT ATTACKING *",    defaultColor = { r=1.0,    g=0.8588, b=0.0    }, yOffset = -28, defaultSound = "Warlock: Demon Not Attacking", soundLabel = "Demon Not Attacking", priority = NPA.VOICE_PRIO_HIGH },
+    { key = "lowSoulShards",   label = "Low Soul Shards",        text = "* LOW SOUL SHARDS *",        defaultColor = { r=0.68,   g=0.45,   b=1.0    }, yOffset = 168, defaultSound = "Warlock: Low Soul Shards",     soundLabel = "Low Soul Shards",     priority = NPA.VOICE_PRIO_LOW },
 }
 
 -- Test Slots
-local TEST_SLOTS = { [1]=true, [2]=true, [3]=true, [4]=true, [5]=true, [6]=true }
+local TEST_SLOTS = { [1]=true, [2]=true, [3]=true, [4]=true, [5]=true, [6]=true, [7]=true, [8]=true, [9]=true }
 
 -- Defaults
 local DEFAULTS = {
@@ -100,7 +101,38 @@ local DEFAULTS = {
     petNotAttackingEnabled      = true,
     petNotAttackingSoundEnabled = true,
     petNotAttackingSoundName    = "Warlock: Demon Not Attacking",
+    lowSoulShardsEnabled        = false,
+    lowSoulShardsSoundEnabled   = true,
+    lowSoulShardsSoundName      = "Warlock: Low Soul Shards",
 }
+
+local ITEM_SOUL_SHARD = 6265
+local LOW_SOUL_SHARDS_THRESHOLD = 3
+local DRAIN_SOUL_RANK_IDS = { 1120, 8288, 8289, 11675 } -- SpellID
+
+local function AnyDrainSoulKnown()
+    for _, spellID in ipairs(DRAIN_SOUL_RANK_IDS) do
+        if NPA.IsSpellKnownByPlayer(spellID) == true then return true end
+    end
+    return false
+end
+
+local function WarlockNeedsSoulShards()
+    if NPA.ReadBoolean(InCombatLockdown) ~= false then return false end
+    for _, read in ipairs({ { IsMounted }, { UnitOnTaxi, "player" }, { UnitInVehicle, "player" },
+        { UnitIsDeadOrGhost, "player" } }) do
+        if NPA.ReadBoolean(read[1], read[2]) ~= false then return false end
+    end
+    if not AnyDrainSoulKnown() then return false end
+    local cItem = rawget(_G, "C_Item")
+    local getItemCount = type(cItem) == "table" and cItem.GetItemCount
+    if type(getItemCount) ~= "function" then return false end
+    local ok, count = pcall(getItemCount, ITEM_SOUL_SHARD)
+    if not ok or not IsAccessible(count) or type(count) ~= "number" or count < 0 then
+        return false
+    end
+    return count < LOW_SOUL_SHARDS_THRESHOLD
+end
 
 -- Sacrifice Buff Detection
 -- One aura pass covers every demon's buff.
@@ -190,6 +222,7 @@ local WarlockForever = {
         "PET_BAR_UPDATE_USABLE",
         "PET_UI_UPDATE",
         "GROUP_ROSTER_UPDATE",
+        "BAG_UPDATE_DELAYED",
     },
 
     extraUnitEvents = {
@@ -200,6 +233,7 @@ local WarlockForever = {
         { "UNIT_EXITED_VEHICLE", "player" },
         { "UNIT_HEALTH", "pet" },
         { "UNIT_MAXHEALTH", "pet" },
+        { "UNIT_SPELLCAST_SUCCEEDED", "player" },
     },
 }
 
@@ -215,6 +249,7 @@ end
 function WarlockForever:ClearAllState()
     state.petResurrecting = false
     state.sacGraceUntil   = 0
+    NPA.CancelDeferred("sacrifice-grace")
     NPA.ResetNotAttackingState()
 end
 
@@ -229,8 +264,8 @@ local function SelectIndependentLivingWarning(db)
     end
     if Check("tauntAuto", db.tauntAutoEnabled, ShouldWarnTauntAutocast) then return 4 end
     if Check("petInCC", db.petInCCEnabled, NPA.PetIsCC) then return 5 end
-    if Check("petPassive", db.petPassiveEnabled, NPA.PetIsPassive) then return 7 end
     if Check("petNotAttacking", db.petNotAttackingEnabled, NPA.PetNotAttacking) then return 8 end
+    if Check("petPassive", db.petPassiveEnabled, NPA.PetIsPassive) then return 7 end
     return nil
 end
 
@@ -248,39 +283,47 @@ function WarlockForever:GetHighestPriorityAlert(db)
             -- Pact keeps the buff with a demon out, so a missing demon is still worth a summon.
             if pact == nil then return SelectIndependentLivingWarning(db) end
             NPA.checkEvidence.sacrificeDemon = false
-            if not pact then return nil end
-        end
-        if not NPA.PetExists() then
-            if NPA.ReadBoolean(InCombatLockdown) ~= false or GetTime() < state.sacGraceUntil then
+            if not pact then
+                if Check("lowSoulShards", db.lowSoulShardsEnabled, WarlockNeedsSoulShards) then return 9 end
                 return nil
             end
-            if sacrificed and pact and db.petDeadEnabled and state.petResurrecting then
+        end
+        if not NPA.PetExists() then
+            if sacrificed and pact and db.petDeadEnabled and state.petResurrecting
+                and not NPA.ShouldSuppressNoPet() then
                 return 1
+            end
+            if NPA.ReadBoolean(InCombatLockdown) ~= false or GetTime() < state.sacGraceUntil then
+                return nil
             end
             if not NPA.ShouldSuppressNoPet() then
                 return db.noPetEnabled and SummonDemonSlot() or nil
             end
             return nil
         elseif UnitIsDead("pet") then
-            if NPA.ReadBoolean(InCombatLockdown) ~= false or GetTime() < state.sacGraceUntil then
+            if not (sacrificed and pact)
+                and (NPA.ReadBoolean(InCombatLockdown) ~= false or GetTime() < state.sacGraceUntil) then
                 return nil
             end
         elseif not sacrificed then
             -- Isolated the same way as the main chain below. The surrounding Demonic
             -- Sacrifice branch stays control flow, not a priority entry.
-            if Check("petInCC",         db.petInCCEnabled,         NPA.PetIsCC)         then return 5 end
-            if Check("petPassive",      db.petPassiveEnabled,      NPA.PetIsPassive)    then return 7 end
-            if Check("petNotAttacking", db.petNotAttackingEnabled, NPA.PetNotAttacking) then return 8 end
+            if Check("tauntAuto",       db.tauntAutoEnabled,       ShouldWarnTauntAutocast) then return 4 end
+            if Check("petInCC",         db.petInCCEnabled,         NPA.PetIsCC)             then return 5 end
+            if Check("petNotAttacking", db.petNotAttackingEnabled, NPA.PetNotAttacking)     then return 8 end
+            if Check("petPassive",      db.petPassiveEnabled,      NPA.PetIsPassive)        then return 7 end
             if db.sacrificeDemonEnabled then return 2 end
             return nil
         end
     end
 
     if not NPA.PetExists() then
-        if db.petDeadEnabled and state.petResurrecting then return 1 end
+        if db.petDeadEnabled and state.petResurrecting and not NPA.ShouldSuppressNoPet() then return 1 end
         if db.noPetEnabled and not NPA.ShouldSuppressNoPet() then
-            return SummonDemonSlot()
+            local slot = SummonDemonSlot()
+            if slot then return slot end
         end
+        if Check("lowSoulShards", db.lowSoulShardsEnabled, WarlockNeedsSoulShards) then return 9 end
         return nil
     end
 
@@ -295,8 +338,9 @@ function WarlockForever:GetHighestPriorityAlert(db)
     end
     if Check("tauntAuto",       db.tauntAutoEnabled,       ShouldWarnTauntAutocast) then return 4 end
     if Check("petInCC",         db.petInCCEnabled,         NPA.PetIsCC)             then return 5 end
-    if Check("petPassive",      db.petPassiveEnabled,      NPA.PetIsPassive)        then return 7 end
     if Check("petNotAttacking", db.petNotAttackingEnabled, NPA.PetNotAttacking)     then return 8 end
+    if Check("petPassive",      db.petPassiveEnabled,      NPA.PetIsPassive)        then return 7 end
+    if Check("lowSoulShards",   db.lowSoulShardsEnabled,   WarlockNeedsSoulShards)  then return 9 end
     if Check("healPet",         db.healPetEnabled,         NPA.PetNeedsHealing)     then return 6 end
 
     return nil
@@ -304,6 +348,17 @@ end
 
 -- OnEvent
 function WarlockForever:OnEvent(db, event, ...)
+    if event == "UNIT_SPELLCAST_SUCCEEDED" then
+        local unit, _, spellID = ...
+        if unit == "player" and IsAccessible(spellID)
+            and type(spellID) == "number" and spellID == SACRIFICE_SPELL then
+            state.sacGraceUntil = GetTime() + 1.5
+            NPA.Defer("sacrifice-grace", 1.5, NPA.Evaluate)
+            NPA.Evaluate()
+        end
+        return true
+    end
+
     if event == "UNIT_PET" then
         local unit = ...
         if unit == "player" then
