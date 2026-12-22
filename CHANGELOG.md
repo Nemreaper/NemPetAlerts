@@ -2,6 +2,12 @@
 
 ---
 
+## v12.1.24 — December 22, 2026
+
+### Hot-Path Performance
+
+- **Reduced per-evaluation closure and string allocations.** Hoisted the `Evaluate` body to eliminate per-call closure creation and cached per-module error labels.
+
 ## v12.1.23 — December 20, 2026
 
 ### Pet Detection, Dungeon Taunt & Performance

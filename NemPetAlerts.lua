@@ -24,7 +24,7 @@ local function IsAccessible(value)
     return ok and not issecretvalue(accessible) and accessible == true
 end
 
-local NPA_VERSION = "v12.1.23"
+local NPA_VERSION = "v12.1.24"
 
 -- Shared Nem diagnostics logger, nil until PLAYER_LOGIN registers this addon as a source.
 local NPADiag
@@ -2677,151 +2677,155 @@ local function StopTestMode()
     if NPA.testBtn then NPA.testBtn:SetText(L["Test"]) end
 end
 
-Evaluate = function(presentationOnly)
-    local evaluateStarted = perf.enabled and PerfNow() or nil
-    coreState.liveAlerts = false
-    local evaluateOk = SafeCall("Evaluate", function()
-        local db  = NPA.db
-        local mod = NPA.activeModule
-        local f   = NPA.display
-        if not f then return end
+function NPA._evaluateBody(presentationOnly)
+    local db  = NPA.db
+    local mod = NPA.activeModule
+    local f   = NPA.display
+    if not f then return end
 
-        if not db or not db.enabled or coreState.playerDead or coreState.loggedOut then
-            NPA.CancelDeferred()
-            _voiceStopCurrent()
-            NPA.ResetNotAttackingState()
-            NPA.ResetCheckState()
-            ResetCueEdges()
-            SetDisplaySlot(nil, false, true)
+    if not db or not db.enabled or coreState.playerDead or coreState.loggedOut then
+        NPA.CancelDeferred()
+        _voiceStopCurrent()
+        NPA.ResetNotAttackingState()
+        NPA.ResetCheckState()
+        ResetCueEdges()
+        SetDisplaySlot(nil, false, true)
+        StopTestMode()
+        return
+    end
+
+    if coreState.testMode then
+        -- Preview is user-only presentation, never an exemption from life,
+        -- module, profile or readable out-of-combat permission. Resting is
+        -- allowed so players can preview and position alerts in cities/inns.
+        if not mod or db ~= coreState.testProfile
+            or (not presentationOnly and (NPA.ReadBoolean(UnitIsDeadOrGhost, "player") ~= false
+                or NPA.ReadBoolean(InCombatLockdown) ~= false
+                or NPA.GetSpecID(false) ~= mod.specID)) then
             StopTestMode()
+            NPA.CancelDeferred()
+            NPA.ResetNotAttackingState()
+            ResetCueEdges()
+            _voiceStopCurrent()
+            SetDisplaySlot(nil, false, true)
             return
         end
+        local testSlots = mod.testSlots or {}
+        local healPetIdx = mod.healPetAlertIndex
 
-        if coreState.testMode then
-            -- Preview is user-only presentation, never an exemption from life,
-            -- module, profile or readable out-of-combat permission. Resting is
-            -- allowed so players can preview and position alerts in cities/inns.
-            if not mod or db ~= coreState.testProfile
-                or (not presentationOnly and (NPA.ReadBoolean(UnitIsDeadOrGhost, "player") ~= false
-                    or NPA.ReadBoolean(InCombatLockdown) ~= false
-                    or NPA.GetSpecID(false) ~= mod.specID)) then
-                StopTestMode()
-                NPA.CancelDeferred()
-                NPA.ResetNotAttackingState()
-                ResetCueEdges()
-                _voiceStopCurrent()
-                SetDisplaySlot(nil, false, true)
-                return
-            end
-            local testSlots = mod.testSlots or {}
-            local healPetIdx = mod.healPetAlertIndex
+        if f.testHealFrame then f.testHealFrame:Hide() end
+        if f.testHealFS    then f.testHealFS:Hide()    end
+        ClearHealthPresentation()
 
-            if f.testHealFrame then f.testHealFrame:Hide() end
-            if f.testHealFS    then f.testHealFS:Hide()    end
-            ClearHealthPresentation()
-
-            local singleShown = false
-            local activeTiers = {}
-            for i, row in ipairs(f.alertRows) do
-                local show = testSlots[i] and db[row.key .. "Enabled"] ~= false
-                    and (not db.singleAlertPosition or not singleShown)
-                if show then singleShown = true end
-                if mod.hasHealPet and i == healPetIdx then
-                    row.textFS:Hide()
-                    if show and f.testHealFS then
-                        if f.testHealFrame then f.testHealFrame:Show() end
-                        f.testHealFS:Show()
-                        activeTiers[VOICE_PRIO_HIGH] = true
-                    end
+        local singleShown = false
+        local activeTiers = {}
+        for i, row in ipairs(f.alertRows) do
+            local show = testSlots[i] and db[row.key .. "Enabled"] ~= false
+                and (not db.singleAlertPosition or not singleShown)
+            if show then singleShown = true end
+            if mod.hasHealPet and i == healPetIdx then
+                row.textFS:Hide()
+                if show and f.testHealFS then
+                    if f.testHealFrame then f.testHealFrame:Show() end
+                    f.testHealFS:Show()
+                    activeTiers[VOICE_PRIO_HIGH] = true
+                end
+            else
+                if show then
+                    ShowRowFrame(row, true)
+                    activeTiers[row.tier or VOICE_PRIO_NORMAL] = true
                 else
-                    if show then
-                        ShowRowFrame(row, true)
-                        activeTiers[row.tier or VOICE_PRIO_NORMAL] = true
-                    else
-                        HideRowFrame(row, true)
-                    end
+                    HideRowFrame(row, true)
                 end
             end
-
-            coreState.currentMessage = "TEST"
-            if f.breathGroup then f.breathGroup:SyncActiveTiers(activeTiers) end
-            if NPA.db.flash then
-                if not f.flashGroup:IsPlaying() then f.flashGroup:Play() end
-            else
-                if f.flashGroup:IsPlaying() then f.flashGroup:Stop() end
-                f:SetAlpha(1)
-            end
-            return
         end
 
-        wipe(NPA.unknownChecks)
-        wipe(NPA.checkEvidence)
-
-        -- Combat requirements belong to the individual passive/not-attacking
-        -- checks, never to the addon-wide evaluation path.
-        if not mod then SetDisplaySlot(nil, false, true); return end
-        if mod.ShouldRun then
-            local shouldRunOk, shouldRun = SafeResult(
-                "ShouldRun:" .. (mod.specName or "?"), mod.ShouldRun, mod, db)
-            if not shouldRunOk or not IsAccessible(shouldRun) or type(shouldRun) ~= "boolean" then
-                NPA.unknownChecks.all = true
-                SetDisplaySlot(nil, false, true); return
-            elseif not shouldRun then
-                _voiceStopCurrent()
-                ResetCueEdges()
-                NPA.ResetNotAttackingState()
-                SetDisplaySlot(nil, false, true); return
-            end
+        coreState.currentMessage = "TEST"
+        if f.breathGroup then f.breathGroup:SyncActiveTiers(activeTiers) end
+        if NPA.db.flash then
+            if not f.flashGroup:IsPlaying() then f.flashGroup:Play() end
+        else
+            if f.flashGroup:IsPlaying() then f.flashGroup:Stop() end
+            f:SetAlpha(1)
         end
+        return
+    end
 
-        local resting = false
-        if db.disableInTown ~= false then
-            resting = NPA.ReadBoolean(IsResting)
-        end
-        local dead = NPA.ReadBoolean(UnitIsDeadOrGhost, "player")
-        if resting ~= false or dead ~= false then
-            if dead == true then _voiceStopCurrent(); ResetCueEdges() end
-            if resting == nil or dead == nil then NPA.unknownChecks.all = true end
-            NPA.CancelDeferred("evaluate")
-            NPA.CancelDeferred("cue")
+    wipe(NPA.unknownChecks)
+    wipe(NPA.checkEvidence)
+
+    -- Combat requirements belong to the individual passive/not-attacking
+    -- checks, never to the addon-wide evaluation path.
+    if not mod then SetDisplaySlot(nil, false, true); return end
+    if mod.ShouldRun then
+        local shouldRunOk, shouldRun = SafeResult(
+            mod._shouldRunLabel or ("ShouldRun:" .. (mod.specName or "?")),
+            mod.ShouldRun, mod, db)
+        if not shouldRunOk or not IsAccessible(shouldRun) or type(shouldRun) ~= "boolean" then
+            NPA.unknownChecks.all = true
+            SetDisplaySlot(nil, false, true); return
+        elseif not shouldRun then
+            _voiceStopCurrent()
+            ResetCueEdges()
             NPA.ResetNotAttackingState()
             SetDisplaySlot(nil, false, true); return
         end
+    end
 
-        -- Every gate that silences the whole addon has passed. Set before the rules run,
-        -- so a rule that throws cannot take the client-drawn label down with it.
-        coreState.liveAlerts = true
+    local resting = false
+    if db.disableInTown ~= false then
+        resting = NPA.ReadBoolean(IsResting)
+    end
+    local dead = NPA.ReadBoolean(UnitIsDeadOrGhost, "player")
+    if resting ~= false or dead ~= false then
+        if dead == true then _voiceStopCurrent(); ResetCueEdges() end
+        if resting == nil or dead == nil then NPA.unknownChecks.all = true end
+        NPA.CancelDeferred("evaluate")
+        NPA.CancelDeferred("cue")
+        NPA.ResetNotAttackingState()
+        SetDisplaySlot(nil, false, true); return
+    end
 
-        if mod.PreEvaluate then
-            local preEvaluateOk = SafeCall(
-                "PreEvaluate:" .. (mod.specName or "?"), mod.PreEvaluate, mod, db)
-            if not preEvaluateOk then
-                NPA.unknownChecks.all = true
-                SetDisplaySlot(nil, false, true); return
-            end
-        end
+    -- Every gate that silences the whole addon has passed. Set before the rules run,
+    -- so a rule that throws cannot take the client-drawn label down with it.
+    coreState.liveAlerts = true
 
-        local rulesStarted = perf.enabled and PerfNow() or nil
-        local alertOk, alertIdx = SafeResult(
-            "GetHighestPriorityAlert:" .. (mod.specName or "?"),
-            mod.GetHighestPriorityAlert, mod, db)
-        if rulesStarted then
-            RecordPerf("RULES:" .. (NPA.activeModuleKey or mod.specName or "?"),
-                PerfNow() - rulesStarted)
-        end
-        if not alertOk or (issecretvalue(alertIdx) or (alertIdx ~= nil and (not IsAccessible(alertIdx) or type(alertIdx) ~= "number"
-            or alertIdx % 1 ~= 0 or not mod.alerts[alertIdx]))) then
+    if mod.PreEvaluate then
+        local preEvaluateOk = SafeCall(
+            mod._preEvaluateLabel or ("PreEvaluate:" .. (mod.specName or "?")),
+            mod.PreEvaluate, mod, db)
+        if not preEvaluateOk then
             NPA.unknownChecks.all = true
             SetDisplaySlot(nil, false, true); return
         end
-        -- Only a completed registered evaluation certifies source evidence again;
-        -- an incidental redraw of the old slot is not a new observation.
-        coreState.cueEvidenceInvalid = nil
-        -- Keep health presentation intact here; UpdateHealthPresentation reconciles
-        -- it immediately below without hide/show thrash on UNIT_HEALTH.
-        SetDisplaySlot(alertIdx, true)
-        UpdateHealthPresentation()
-    end)
+    end
+
+    local rulesStarted = perf.enabled and PerfNow() or nil
+    local alertOk, alertIdx = SafeResult(
+        mod._getAlertLabel or ("GetHighestPriorityAlert:" .. (mod.specName or "?")),
+        mod.GetHighestPriorityAlert, mod, db)
+    if rulesStarted then
+        RecordPerf("RULES:" .. (NPA.activeModuleKey or mod.specName or "?"),
+            PerfNow() - rulesStarted)
+    end
+    if not alertOk or (issecretvalue(alertIdx) or (alertIdx ~= nil and (not IsAccessible(alertIdx) or type(alertIdx) ~= "number"
+        or alertIdx % 1 ~= 0 or not mod.alerts[alertIdx]))) then
+        NPA.unknownChecks.all = true
+        SetDisplaySlot(nil, false, true); return
+    end
+    -- Only a completed registered evaluation certifies source evidence again;
+    -- an incidental redraw of the old slot is not a new observation.
+    coreState.cueEvidenceInvalid = nil
+    -- Keep health presentation intact here; UpdateHealthPresentation reconciles
+    -- it immediately below without hide/show thrash on UNIT_HEALTH.
+    SetDisplaySlot(alertIdx, true)
+    UpdateHealthPresentation()
+end
+
+Evaluate = function(presentationOnly)
+    local evaluateStarted = perf.enabled and PerfNow() or nil
+    coreState.liveAlerts = false
+    local evaluateOk = SafeCall("Evaluate", NPA._evaluateBody, presentationOnly)
     if not evaluateOk then
         NPA.unknownChecks.all = true
         pcall(SetDisplaySlot, nil, false, true)
@@ -2906,6 +2910,11 @@ local function ActivateModule(key, mod)
 
     NPA.activeModule    = mod
     NPA.activeModuleKey = key
+
+    local specLabel = mod.specName or "?"
+    mod._shouldRunLabel   = "ShouldRun:" .. specLabel
+    mod._preEvaluateLabel = "PreEvaluate:" .. specLabel
+    mod._getAlertLabel    = "GetHighestPriorityAlert:" .. specLabel
 
     if mod.defaults then
         MergeDefaults(NPA.db, mod.defaults)
