@@ -18,7 +18,7 @@ jobs:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_RELEASES_WEBHOOK_URL }}
           ADDON_DISPLAY_NAME: "Nem: Pet Alerts"
           CURSEFORGE_URL: "https://www.curseforge.com/wow/addons/nem-pet-alerts"
-          ICON_URL: "https://media.forgecdn.net/avatars/thumbnails/2299/908/256/256/639328098144662344.png"
+          ICON_URL: "https://media.forgecdn.net/avatars/2330/745/639335853149826519.png"
           SLASH_CMD: "/npa"
         run: |
           set -euo pipefail
@@ -67,7 +67,7 @@ jobs:
               desc = cut.rstrip() + "\n…"
 
           embed = {
-              "color": 16738816,
+              "color": 11881727,
               "title": f"{display_name} {tag_name} Released",
               "url": curseforge_url,
               "description": desc,
