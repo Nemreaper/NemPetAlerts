@@ -24,7 +24,7 @@ local function IsAccessible(value)
     return ok and not issecretvalue(accessible) and accessible == true
 end
 
-local NPA_VERSION = "v12.1.25"
+local NPA_VERSION = "v12.1.26"
 
 -- Shared Nem diagnostics logger, nil until PLAYER_LOGIN registers this addon as a source.
 local NPADiag
@@ -189,6 +189,9 @@ function NPA:RegisterSpec(key, mod)
         seenKeys[legacyKey] = true
         alert.legacyKey = legacyKey
         alert.key = key .. "__" .. legacyKey
+        if legacyKey == "petNotAttacking" then
+            mod._notAttackingEnabledKey = alert.key .. "Enabled"
+        end
         for _, suffix in ipairs(PROFILE_ALERT_SUFFIXES) do
             local oldKey = legacyKey .. suffix
             local newKey = alert.key .. suffix
@@ -712,14 +715,16 @@ local function ShowConfirm(msg, onAccept)
 end
 
 local coreState = {
-    unlocked         = false,
-    testMode         = false,
-    testTicker       = nil,
-    currentMessage   = nil,
-    lastDisplayedIdx = nil,
-    lastCueTime      = 0,
-    suppressCueUntil = 0,
-    cueGeneration    = 0,
+    unlocked             = false,
+    testMode             = false,
+    testTicker           = nil,
+    currentMessage       = nil,
+    lastDisplayedIdx     = nil,
+    lastCueTime          = 0,
+    suppressCueUntil     = 0,
+    cueGeneration        = 0,
+    petSettleUntil       = 0,
+    lastFullEvaluateTime = 0,
 }
 
 local ACTIVATION_SUPPRESS   = 1.0
@@ -1499,6 +1504,10 @@ function NPA.PetAlive()
 end
 
 function NPA.ShouldSuppressNoPet()
+    if coreState.petSettleUntil and GetTime() < coreState.petSettleUntil then
+        NPA.unknownChecks.noPet = true
+        return true
+    end
     -- An unavailable suppression condition cannot establish permission to summon.
     if hot.CheckNoPetSuppress(IsMounted)
         or hot.CheckNoPetSuppress(IsFlying)
@@ -1673,6 +1682,8 @@ local function HasLivingHostileTarget()
     local dead = NPA.ReadBoolean(UnitIsDead, "target")
     if dead == nil then return nil end
     if dead == true then return false end
+    local targetInCombat = NPA.ReadBoolean(UnitAffectingCombat, "target")
+    if targetInCombat ~= true then return targetInCombat end
     return true
 end
 
@@ -1777,28 +1788,46 @@ local petHealthCurveThreshold = nil
 
 function NPA.GetPetHealthWarningAlpha()
     if NPA.PetAlive() ~= true then return nil end
-    if not UnitHealthPercent or not C_CurveUtil or not C_CurveUtil.CreateColorCurve then return nil end
+    if not UnitHealthPercent or not C_CurveUtil then return nil end
+    local useScalar = type(C_CurveUtil.CreateCurve) == "function"
+    local useColor = not useScalar and type(C_CurveUtil.CreateColorCurve) == "function"
+    if not useScalar and not useColor then return nil end
     local threshold = (NPA.db and NPA.db.healPetThreshold) or HEAL_PET_THRESHOLD
-    if not petHealthCurve or petHealthCurveThreshold ~= threshold then
-        petHealthCurve = C_CurveUtil.CreateColorCurve()
-        petHealthCurve:SetType(Enum.LuaCurveType.Step)
-        petHealthCurve:AddPoint(0, CreateColor(1, 1, 1, 1))
-        petHealthCurve:AddPoint(threshold / 100, CreateColor(1, 1, 1, 0))
+    if not petHealthCurve or petHealthCurveThreshold ~= threshold
+        or hot.petHealthCurveIsColor ~= useColor then
+        if useScalar then
+            petHealthCurve = C_CurveUtil.CreateCurve()
+            petHealthCurve:SetType(Enum.LuaCurveType.Step)
+            petHealthCurve:AddPoint(0, 1)
+            petHealthCurve:AddPoint(threshold / 100, 0)
+            hot.petHealthCurveIsColor = false
+        else
+            petHealthCurve = C_CurveUtil.CreateColorCurve()
+            petHealthCurve:SetType(Enum.LuaCurveType.Step)
+            petHealthCurve:AddPoint(0, CreateColor(1, 1, 1, 1))
+            petHealthCurve:AddPoint(threshold / 100, CreateColor(1, 1, 1, 0))
+            hot.petHealthCurveIsColor = true
+        end
         petHealthCurveThreshold = threshold
     end
-    local ok, color = pcall(UnitHealthPercent, "pet", false, petHealthCurve)
+    local ok, result = pcall(UnitHealthPercent, "pet", false, petHealthCurve)
     if not ok then return nil end
-    -- This is an opaque display result, not evidence for a gameplay decision.
-    -- Extract and forward its alpha without testing the color or its channels.
-    -- Some clients ignore the curve overload and return a bare number.
-    local okAlpha, a = pcall(hot.ReadColorAlpha, color)
+    if not hot.petHealthCurveIsColor then
+        -- Opaque scalar display result, not evidence for a gameplay decision.
+        -- Forward directly to SetAlpha without inspecting it.
+        return result, true
+    end
+    -- Fallback ColorCurve path: extract and forward alpha without inspecting the color.
+    local okAlpha, a = pcall(hot.ReadColorAlpha, result)
     if not okAlpha then return nil end
     -- Separate readable success from the opaque scalar. Callers never inspect alpha.
     return a, true
 end
 
 function NPA.ResetHealthCurve()
+    petHealthCurve = nil
     petHealthCurveThreshold = nil
+    hot.petHealthCurveIsColor = nil
 end
 
 -- ============================================================
@@ -1932,8 +1961,22 @@ function NPA.Defer(key, delay, callback)
     deferred[key] = timer
 end
 
+function hot.RunScheduledEvaluate()
+    Evaluate()
+end
+
+function hot.StartPetSettleWindow()
+    coreState.petSettleUntil = GetTime() + 1.5
+    NPA.Defer("pet-settle", 1.5, NPA.Evaluate)
+end
+
 local function ScheduleEvaluate(delay)
-    NPA.Defer("evaluate", delay, function() Evaluate() end)
+    if delay and delay > 0 then
+        NPA.Defer("evaluate-settle", delay, hot.RunScheduledEvaluate)
+        return
+    end
+    if deferred["evaluate"] then return end
+    NPA.Defer("evaluate", 0, hot.RunScheduledEvaluate)
 end
 NPA.ScheduleEvaluate = ScheduleEvaluate
 
@@ -2093,6 +2136,12 @@ local function ClearHealthPresentation()
     SyncHealBreath(false)
     if f.healPetFrame and f.healPetFrame:IsShown() then
         pcall(f.healPetFrame.Hide, f.healPetFrame)
+    end
+    local mod = NPA.activeModule
+    local idx = mod and mod.hasHealPet and mod.healPetAlertIndex
+    local row = idx and f.alertRows and f.alertRows[idx]
+    if row and row.textFS and row.textFS:IsShown() then
+        row.textFS:Hide()
     end
 end
 
@@ -2360,8 +2409,14 @@ local function HideRowFrame(row, immediate)
             if row.textFS and row.textFS:IsShown() then row.textFS:Hide() end
             return
         end
+        if dissolving and not immediate then return end
         if UI and UI.DissolveFrame then
-            local opts = immediate and row._dissolveOptsImm or row._dissolveOpts
+            local opts
+            if immediate then
+                opts = row._dissolveOptsImm
+            else
+                opts = row._dissolveOpts
+            end
             if not opts then
                 local onFinished = row._hideTextFS
                 if not onFinished then
@@ -2681,6 +2736,7 @@ local function SetDisplaySlot(idx, keepHealth, immediate)
     if idx == nil and NPA.unknownChecks.all then
         NPA.InterruptNotAttackingState()
         NPA.CancelDeferred("evaluate")
+        NPA.CancelDeferred("evaluate-settle")
         NPA.CancelDeferred("cue")
     end
     local f = NPA.display
@@ -2903,8 +2959,14 @@ function NPA._evaluateBody(presentationOnly)
         if dead == true then _voiceStopCurrent(); ResetCueEdges() end
         if resting == nil or dead == nil then NPA.unknownChecks.all = true end
         NPA.CancelDeferred("evaluate")
+        NPA.CancelDeferred("evaluate-settle")
         NPA.CancelDeferred("cue")
         NPA.ResetNotAttackingState()
+        SetDisplaySlot(nil, false, true); return
+    end
+
+    if NPA.ReadBoolean(UnitHasVehicleUI, "player") ~= false then
+        NPA.unknownChecks.all = true
         SetDisplaySlot(nil, false, true); return
     end
 
@@ -2942,6 +3004,7 @@ function NPA._evaluateBody(presentationOnly)
     -- it immediately below without hide/show thrash on UNIT_HEALTH.
     SetDisplaySlot(alertIdx, true)
     UpdateHealthPresentation()
+    coreState.lastFullEvaluateTime = GetTime()
 end
 
 Evaluate = function(presentationOnly)
@@ -2959,6 +3022,24 @@ Evaluate = function(presentationOnly)
 end
 
 NPA.Evaluate = function() Evaluate() end
+
+function NPA.OnPetHealth()
+    local lastFull = coreState.lastFullEvaluateTime
+    local dt = lastFull and (GetTime() - lastFull) or nil
+    if coreState.liveAlerts == true
+        and not coreState.testMode
+        and not NPA.unknownChecks.all
+        and not coreState.playerDead
+        and not coreState.loggedOut
+        and NPA.db and NPA.db.enabled
+        and NPA.activeModule
+        and dt and dt >= 0 and dt < 0.5
+        and NPA.PetAlive() == true then
+        UpdateHealthPresentation()
+        return
+    end
+    Evaluate()
+end
 
 function NPA.LiveAlertsAllowed()
     return coreState.liveAlerts == true
@@ -2992,6 +3073,8 @@ end
 local registeredExtraEvents = {}
 
 local function DeactivateCurrentModule()
+    coreState.petSettleUntil = 0
+    coreState.lastFullEvaluateTime = 0
     NPA.CancelDeferred()
     StopTestMode()
     NPA.ResetNotAttackingState()
@@ -5150,7 +5233,8 @@ function NPA:BuildOptionsPanel()
 
             -- M3: Compact PetCC 161-cue engine badge on Retail petInCC rows
             local ccBadge
-            if alert.legacyKey == "petInCC" and NPA.PetCC then
+            if alert.legacyKey == "petInCC" and NPA.PetCC
+                and not (NPA.PetCC.IsLabelOnly and NPA.PetCC.IsLabelOnly()) then
                 local ccSpellCount = CountPetCCSpells()
                 ccBadge = CreateFrame("Frame", nil, line1,
                     BackdropTemplateMixin and "BackdropTemplate" or nil)
@@ -5657,11 +5741,13 @@ end
 -- Keep accepted episode history: invalidation is not a proven falling edge.
 local function InvalidateEventCue(event, unit, _, spellID)
     if event:sub(1, 5) == "UNIT_" then
+        -- Health is presentation-only and silent; it never invalidates ordinary voice cues.
+        if event == "UNIT_HEALTH" or event == "UNIT_MAXHEALTH" then return end
         -- Unknown identity cannot validate the old observation.
         if IsAccessible(unit) then
             if event == "UNIT_PET" then
                 if unit ~= "player" then return end
-            elseif event == "UNIT_TARGET" or event == "UNIT_HEALTH" or event == "UNIT_MAXHEALTH" then
+            elseif event == "UNIT_TARGET" then
                 if unit ~= "pet" then return end
             elseif unit ~= "player" and unit ~= "pet" then
                 return
@@ -5737,6 +5823,8 @@ NPA:SetScript("OnEvent", function(self, event, ...)
 
     if event == "PLAYER_DEAD" or event == "PLAYER_LOGOUT" then
         coreState.liveAlerts = false
+        coreState.petSettleUntil = 0
+        coreState.lastFullEvaluateTime = 0
         NPA.CancelDeferred()
         NPA.ResetNotAttackingState()
         NPA.ResetCheckState()
@@ -5790,10 +5878,22 @@ NPA:SetScript("OnEvent", function(self, event, ...)
 
     if event == "PLAYER_ENTERING_WORLD" then
         ApplyDisplaySettings()
+        hot.StartPetSettleWindow()
         local eventOk = CallModuleEvent(mod, db, event, ...)
         if not eventOk then SetDisplaySlot(nil, false, true) end
         ScheduleEvaluate()
         return
+    end
+
+    if event == "PLAYER_MOUNT_DISPLAY_CHANGED" then
+        if NPA.ReadBoolean(IsMounted) == false then
+            hot.StartPetSettleWindow()
+        end
+    elseif event == "UNIT_EXITED_VEHICLE" then
+        local unit = ...
+        if IsAccessible(unit) and unit == "player" then
+            hot.StartPetSettleWindow()
+        end
     end
 
     local eventOk, handled = CallModuleEvent(mod, db, event, ...)
@@ -5830,9 +5930,9 @@ NPA:RegisterEvent("PET_ATTACK_STOP")
 NPA:RegisterEvent("PLAYER_TARGET_CHANGED")
 NPA:RegisterUnitEvent("UNIT_TARGET", "pet")
 
--- Lightweight target-death listener: WoW RegisterUnitEvent accepts at most two units per frame,
--- so UNIT_FLAGS("target") stays separate from NPA's ("player", "pet") filter and only schedules
--- Evaluate when PetNotAttacking grace or alert is actually active.
+-- Lightweight target-flags listener: WoW RegisterUnitEvent accepts at most two units per frame,
+-- so UNIT_FLAGS("target") stays separate from NPA's ("player", "pet") filter and schedules
+-- Evaluate when PetNotAttacking grace/alert is active or a hostile target enters combat.
 local targetFlagsFrame = CreateFrame("Frame")
 targetFlagsFrame:SetScript("OnEvent", function(_, event, unit)
     if event ~= "UNIT_FLAGS" or not IsAccessible(unit) or unit ~= "target" then return end
@@ -5848,6 +5948,12 @@ targetFlagsFrame:SetScript("OnEvent", function(_, event, unit)
             pendingCue = nil
             NPA.CancelDeferred("cue")
         end
+        ScheduleEvaluate()
+    elseif mod._notAttackingEnabledKey and NPA.db[mod._notAttackingEnabledKey] ~= false
+        and NPA.ReadBoolean(InCombatLockdown) == true
+        and NPA.PetAlive() == true
+        and NPA.ReadBoolean(UnitExists, "pettarget") == false
+        and HasLivingHostileTarget() == true then
         ScheduleEvaluate()
     end
 end)

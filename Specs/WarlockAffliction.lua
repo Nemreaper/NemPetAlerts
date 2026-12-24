@@ -242,7 +242,7 @@ function WarlockAffliction:OnEvent(db, event, ...)
     end
 
     if event == "UNIT_HEALTH" or event == "UNIT_MAXHEALTH" then
-        NPA.Evaluate()
+        NPA.OnPetHealth()
         return true
     end
 
@@ -273,6 +273,7 @@ function WarlockAffliction:OnEvent(db, event, ...)
     if event == "PLAYER_REGEN_DISABLED" then
         NPA.ResetNotAttackingState()
         NPA.Evaluate()
+        NPA.ScheduleEvaluate()
         return true
     end
 

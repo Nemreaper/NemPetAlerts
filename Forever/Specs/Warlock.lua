@@ -67,7 +67,7 @@ local ALERTS = {
     { key = "sacrificeDemon",       label = "Sacrifice Demon",        text = "* SACRIFICE DEMON *",        defaultColor = { r=0.7608, g=0.4471, b=1.0    }, yOffset = 140, defaultSound = "Warlock: Sacrifice Demon",     soundLabel = "Sacrifice Demon",     priority = NPA.VOICE_PRIO_NORMAL },
     { key = "noPet",           label = "Summon Demon",           text = "* SUMMON DEMON *",           defaultColor = { r=0.9098, g=0.4118, b=0.0    }, yOffset =  56, defaultSound = "Warlock: Summon Demon",        soundLabel = "Summon Demon",        priority = NPA.VOICE_PRIO_CRITICAL },
     { key = "tauntAuto",       label = "Demon Taunt Autocast",   text = "* TURN OFF DEMON TAUNT *",   defaultColor = { r=0.9059, g=0.2667, b=1.0    }, yOffset =  28, defaultSound = "Warlock: Toggle Demon Taunt",  soundLabel = "Demon Taunt",         priority = NPA.VOICE_PRIO_HIGH },
-    { key = "petInCC",    label = "Demon In CC",            text = "* DEMON IN CC *",            defaultColor = { r=0.2824, g=0.6549, b=1.0    }, yOffset = -56, defaultSound = "Warlock: Demon in CC",         soundLabel = "Demon CC",            priority = NPA.VOICE_PRIO_CRITICAL },
+    { key = "petInCC",    label = "Demon In CC",            text = "* DEMON IN CC *",            defaultColor = { r=0.2824, g=0.6549, b=1.0    }, yOffset = -56, defaultSound = "Warlock: Demon in CC",         soundLabel = "Demon CC",            priority = NPA.VOICE_PRIO_CRITICAL, noSound = true },
     { key = "healPet",         label = "Heal Demon",             text = "* HEAL DEMON *",             defaultColor = { r=0.1882, g=1.0,    b=0.3098 }, yOffset =  84, defaultSound = "Warlock: Heal Demon",          soundLabel = "Heal Demon",          noSound = true },
     { key = "petPassive",      label = "Demon On Passive",       text = "* DEMON ON PASSIVE *",       defaultColor = { r=1.0,    g=0.5843, b=0.1333 }, yOffset =   0, defaultSound = "Warlock: Demon on Passive",    soundLabel = "Demon On Passive",    priority = NPA.VOICE_PRIO_LOW },
     { key = "petNotAttacking", label = "Demon Not Attacking",    text = "* DEMON NOT ATTACKING *",    defaultColor = { r=1.0,    g=0.8588, b=0.0    }, yOffset = -28, defaultSound = "Warlock: Demon Not Attacking", soundLabel = "Demon Not Attacking", priority = NPA.VOICE_PRIO_HIGH },
@@ -92,7 +92,7 @@ local DEFAULTS = {
     tauntAutoSoundEnabled       = true,
     tauntAutoSoundName          = "Warlock: Toggle Demon Taunt",
     petInCCEnabled         = true,
-    petInCCSoundEnabled    = true,
+    petInCCSoundEnabled    = false,
     petInCCSoundName       = "Warlock: Demon in CC",
     healPetEnabled              = true,
     petPassiveEnabled           = true,
@@ -381,7 +381,7 @@ function WarlockForever:OnEvent(db, event, ...)
     end
 
     if event == "UNIT_HEALTH" or event == "UNIT_MAXHEALTH" then
-        NPA.Evaluate()
+        NPA.OnPetHealth()
         return true
     end
 
@@ -412,6 +412,7 @@ function WarlockForever:OnEvent(db, event, ...)
     if event == "PLAYER_REGEN_DISABLED" then
         NPA.ResetNotAttackingState()
         NPA.Evaluate()
+        NPA.ScheduleEvaluate()
         return true
     end
 

@@ -2,10 +2,10 @@ local _, ns = ...
 local NPA = _G.NemPetAlerts
 if not NPA then return end
 
--- Listed in the Camelot TOC only because that TOC mirrors the retail one. Forever keeps the
--- Lua aura read it already has.
+-- On WoW Forever (Camelot), AuraContainer draws the combat-safe CC label while the voice
+-- cue stays disabled until a verified Forever CC spell-ID list exists.
 local projectID, camelotID = rawget(_G, "WOW_PROJECT_ID"), rawget(_G, "WOW_PROJECT_CAMELOT")
-if camelotID ~= nil and projectID == camelotID then return end
+local isForever = camelotID ~= nil and projectID == camelotID
 
 -- ============================================================
 -- Pet crowd control, drawn and voiced by the client
@@ -315,8 +315,10 @@ local function CanChangeSounds()
 end
 
 -- `live` is the label's own gate, so the cue is registered exactly while the label may show.
--- An unreadable resting state already leaves it false.
+-- An unreadable resting state already leaves it false. Forever stays label-only until a
+-- verified Forever CC spell-ID list exists.
 local function SyncSounds(live, alert)
+    if isForever then return end
     if not (C_UnitAuras and C_UnitAuras.AddAuraSound and C_UnitAuras.RemoveAuraSound) then return end
     local spellIDs = NPA.PetCrowdControlSpellIDs
     local trigger = Enum and Enum.UnitAuraSoundTrigger and Enum.UnitAuraSoundTrigger.Added
@@ -409,6 +411,10 @@ function PetCC.IsActive()
     return state.container ~= nil and not state.failed
 end
 
+function PetCC.IsLabelOnly()
+    return isForever
+end
+
 function PetCC.CueCount()
     return #state.soundIDs
 end
@@ -421,6 +427,7 @@ function PetCC.Status()
         .. "  cues=" .. tostring(#state.soundIDs)
         .. "  stylePending=" .. tostring(state.container ~= nil and StyleDiffers())
         .. "  editPreview=" .. tostring(state.preview)
+        .. (isForever and "  mode=label-only" or "")
 end
 
 -- ============================================================
@@ -436,7 +443,7 @@ events:SetScript("OnEvent", function(_, event, arg1)
     elseif event == "UNIT_PET" then
         RefreshOccupant()
     elseif (event == "PLAYER_ENTERING_WORLD" or event == "PLAYER_REGEN_ENABLED")
-        and #state.soundIDs == 0 and state.soundFailures > 0 then
+        and not isForever and #state.soundIDs == 0 and state.soundFailures > 0 then
         state.soundFailures = 0
         state.soundSig = nil
     end

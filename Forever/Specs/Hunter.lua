@@ -45,7 +45,7 @@ local ALERTS = {
     { key = "petDead",         label = "Pet Died",             text = "* PET DIED *",              defaultColor = { r=1.0,    g=0.2039, b=0.1569 }, yOffset = 112, defaultSound = "Hunter: Pet Died",          soundLabel = "Pet Died",            priority = NPA.VOICE_PRIO_CRITICAL },
     { key = "noPet",           label = "Call Pet",             text = "* CALL PET *",              defaultColor = { r=0.9098, g=0.4118, b=0.0    }, yOffset =  56, defaultSound = "Hunter: Call Pet",          soundLabel = "Call Pet",            priority = NPA.VOICE_PRIO_CRITICAL },
     { key = "tauntAuto",       label = "Pet Taunt Autocast",   text = "* TURN OFF PET TAUNT *",    defaultColor = { r=0.9059, g=0.2667, b=1.0    }, yOffset =  28, defaultSound = "Hunter: Toggle Pet Taunt",  soundLabel = "Pet Taunt Autocast",  priority = NPA.VOICE_PRIO_HIGH },
-    { key = "petInCC",    label = "Pet In CC",            text = "* PET IN CC *",             defaultColor = { r=0.2824, g=0.6549, b=1.0    }, yOffset = -56, defaultSound = "Hunter: Pet in CC",         soundLabel = "Pet CC",              priority = NPA.VOICE_PRIO_CRITICAL },
+    { key = "petInCC",    label = "Pet In CC",            text = "* PET IN CC *",             defaultColor = { r=0.2824, g=0.6549, b=1.0    }, yOffset = -56, defaultSound = "Hunter: Pet in CC",         soundLabel = "Pet CC",              priority = NPA.VOICE_PRIO_CRITICAL, noSound = true },
     { key = "healPet",         label = "Heal Pet",             text = "* HEAL PET *",              defaultColor = { r=0.1882, g=1.0,    b=0.3098 }, yOffset =  84, defaultSound = "Hunter: Heal Pet",          soundLabel = "Heal Pet",            noSound = true },
     { key = "petPassive",      label = "Pet On Passive",       text = "* PET ON PASSIVE *",        defaultColor = { r=1.0,    g=0.5843, b=0.1333 }, yOffset =   0, defaultSound = "Hunter: Pet on Passive",    soundLabel = "Pet On Passive",      priority = NPA.VOICE_PRIO_LOW },
     { key = "petNotAttacking", label = "Pet Not Attacking",    text = "* PET NOT ATTACKING *",     defaultColor = { r=1.0,    g=0.8588, b=0.0    }, yOffset = -28, defaultSound = "Hunter: Pet Not Attacking", soundLabel = "Pet Not Attacking",   priority = NPA.VOICE_PRIO_HIGH },
@@ -68,7 +68,7 @@ local DEFAULTS = {
     tauntAutoSoundEnabled       = true,
     tauntAutoSoundName          = "Hunter: Toggle Pet Taunt",
     petInCCEnabled         = true,
-    petInCCSoundEnabled    = true,
+    petInCCSoundEnabled    = false,
     petInCCSoundName       = "Hunter: Pet in CC",
     healPetEnabled              = true,
     petPassiveEnabled           = true,
@@ -298,7 +298,12 @@ function HunterForever:OnEvent(db, event, ...)
         return true
     end
 
-    if event == "UNIT_HEALTH" or event == "UNIT_MAXHEALTH" or event == "UNIT_HAPPINESS" then
+    if event == "UNIT_HEALTH" or event == "UNIT_MAXHEALTH" then
+        NPA.OnPetHealth()
+        return true
+    end
+
+    if event == "UNIT_HAPPINESS" then
         NPA.Evaluate()
         return true
     end
@@ -330,6 +335,7 @@ function HunterForever:OnEvent(db, event, ...)
     if event == "PLAYER_REGEN_DISABLED" then
         NPA.ResetNotAttackingState()
         NPA.Evaluate()
+        NPA.ScheduleEvaluate()
         return true
     end
 

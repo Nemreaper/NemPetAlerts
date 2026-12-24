@@ -15,24 +15,40 @@ local state = {
 local function IsRaiseDeadOnCooldown()
     local cSpell = rawget(_G, "C_Spell")
     local getCD = type(cSpell) == "table" and cSpell.GetSpellCooldown
-    if type(getCD) ~= "function" then return false, nil end
+    if type(getCD) ~= "function" then return nil, nil end
     local ok, info = pcall(getCD, SPELL_RAISE_DEAD)
-    if not ok or NPA.issecretvalue(info) or type(info) ~= "table" then return false, nil end
-    local startTime, duration = info.startTime, info.duration
-    if NPA.issecretvalue(startTime) or NPA.issecretvalue(duration)
-        or type(startTime) ~= "number" or type(duration) ~= "number"
-        or startTime ~= startTime or duration ~= duration then
+    if not ok or NPA.issecretvalue(info) or type(info) ~= "table" then return nil, nil end
+    local isActive = info.isActive
+    if NPA.issecretvalue(isActive) or type(isActive) ~= "boolean" then
+        return nil, nil
+    end
+    if isActive == false then
         return false, nil
     end
-    if startTime <= 0 or duration <= 2 then return false, nil end
-    local remaining = (startTime + duration) - GetTime()
-    if remaining > 0 then
-        return true, remaining
+    local isOnGCD = info.isOnGCD
+    if not NPA.issecretvalue(isOnGCD) and isOnGCD == true then
+        return false, nil
     end
-    return false, nil
+    local startTime, duration = info.startTime, info.duration
+    if not NPA.issecretvalue(startTime) and not NPA.issecretvalue(duration)
+        and type(startTime) == "number" and type(duration) == "number"
+        and startTime == startTime and duration == duration
+        and startTime > 0 and duration > 0 then
+        local remaining = (startTime + duration) - GetTime()
+        if remaining > 0 then
+            return true, remaining
+        end
+        return false, nil
+    end
+    return true, nil
 end
 
 local function SyncRaiseDeadDefer(remaining)
+    if type(remaining) ~= "number" or remaining ~= remaining or remaining <= 0 then
+        state.raiseDeadDeferDeadline = nil
+        NPA.CancelDeferred("raise-dead-cd")
+        return false
+    end
     local delay = remaining + 0.05
     local targetDeadline = GetTime() + delay
     if NPA.HasDeferred("raise-dead-cd") and state.raiseDeadDeferDeadline
@@ -131,7 +147,8 @@ end
 
 -- GetHighestPriorityAlert
 function DeathKnightUnholy:GetHighestPriorityAlert(db)
-    if NPA.PetExists() then
+    local alive = NPA.PetAlive()
+    if alive == true then
         state.raiseDeadDeferDeadline = nil
         NPA.CancelDeferred("raise-dead-cd")
         -- Every check is isolated: one that errors stays unknown for its own alert
@@ -141,28 +158,45 @@ function DeathKnightUnholy:GetHighestPriorityAlert(db)
         if Check("petPassive",      db.petPassiveEnabled,      NPA.PetIsPassive)    then return 4 end
         if Check("healPet",         db.healPetEnabled,         NPA.PetNeedsHealing) then return 3 end
         return nil
-    else
+    elseif alive == false then
         if db.noPetEnabled and not NPA.ShouldSuppressNoPet() then
             local onCD, remaining = IsRaiseDeadOnCooldown()
+            if onCD == nil then
+                NPA.unknownChecks.noPet = true
+                NPA.checkEvidence.noPet = nil
+                SyncRaiseDeadDefer(nil)
+                return nil
+            end
             if onCD then
+                NPA.checkEvidence.noPet = false
                 SyncRaiseDeadDefer(remaining)
                 return nil
             end
             state.raiseDeadDeferDeadline = nil
             NPA.CancelDeferred("raise-dead-cd")
+            NPA.checkEvidence.noPet = true
             return 1
+        end
+        if NPA.unknownChecks.noPet then
+            NPA.checkEvidence.noPet = nil
         end
         return nil
     end
+    return nil
 end
 
 -- OnEvent
 function DeathKnightUnholy:OnEvent(db, event, ...)
     if event == "SPELL_UPDATE_COOLDOWN" then
-        if NPA.PetExists() == true then return true end
+        if NPA.PetAlive() == true then return true end
         local onCD, remaining = IsRaiseDeadOnCooldown()
-        if onCD then
+        if onCD == true then
             SyncRaiseDeadDefer(remaining)
+            return true
+        end
+        if onCD == nil then
+            SyncRaiseDeadDefer(nil)
+            NPA.Evaluate()
             return true
         end
         if state.raiseDeadDeferDeadline then
@@ -192,7 +226,7 @@ function DeathKnightUnholy:OnEvent(db, event, ...)
     end
 
     if event == "UNIT_HEALTH" or event == "UNIT_MAXHEALTH" then
-        NPA.Evaluate()
+        NPA.OnPetHealth()
         return true
     end
 
@@ -223,6 +257,7 @@ function DeathKnightUnholy:OnEvent(db, event, ...)
     if event == "PLAYER_REGEN_DISABLED" then
         NPA.ResetNotAttackingState()
         NPA.Evaluate()
+        NPA.ScheduleEvaluate()
         return true
     end
 

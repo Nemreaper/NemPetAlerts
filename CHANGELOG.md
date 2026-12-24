@@ -2,6 +2,23 @@
 
 ---
 
+## v12.1.26 — December 24, 2026
+
+### Pet Detection, Unholy & Combat Stability
+
+- **Fixed Unholy Death Knight `Raise Dead` cooldown and dead ghoul detection.** Handled secret cooldown values cleanly so `Raise Dead` no longer false-fires while on cooldown, and switched pet checks to `PetAlive` so a dead ghoul corpse no longer hides the `Summon Ghoul` prompt.
+- **Added a pet settle window after dismounting, exiting vehicles, and loading screens.** Suppressed transient missing-pet alerts for 1.5 seconds after `PLAYER_ENTERING_WORLD`, dismounting, and vehicle exits while the client respawns your pet, and suppressed all live alerts while in a vehicle UI.
+- **Prevented false `Pet Not Attacking` alerts on out-of-combat targets.** Required the active hostile target to be in combat before triggering `Pet Not Attacking`, and hardened `PLAYER_REGEN_DISABLED` and target combat transitions against event ordering races.
+- **Fixed alert dissolve animations and settle timers.** Stopped repeated dissolve restarts while a row is already fading out, ensured hidden health text clears cleanly, and separated delayed settle timers from immediate `ScheduleEvaluate` calls so they do not cancel each other.
+
+### Hot-Path Performance
+
+- **Optimized `UNIT_HEALTH` updates and pet health curves.** Routed `UNIT_HEALTH` and `UNIT_MAXHEALTH` through a lightweight presentation fast path without interrupting voice cues, and switched pet health warning curves to scalar `C_CurveUtil.CreateCurve()` when available to reduce garbage collection.
+
+### WoW Forever
+
+- **Enabled combat-safe label-only Pet In CC alerts on WoW Forever.** Enabled the client-drawn `Pet In CC` / `Demon In CC` HUD label on WoW Forever (`Camelot`) for Hunters and Warlocks, keeping the CC voice cue off until a verified Forever CC spell list is ready.
+
 ## v12.1.25 — December 23, 2026
 
 ### Hot-Path Performance & Combat Stability
