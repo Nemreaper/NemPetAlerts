@@ -2,6 +2,17 @@
 
 ---
 
+## v12.1.25 — December 23, 2026
+
+### Hot-Path Performance & Combat Stability
+
+- **Reduced pet combat `UNIT_HEALTH` garbage collection.** Hoisted hot-path `pcall` helpers, cached per-event error labels and flash-style lookups, reused unit ID and animation/dissolve option tables, and skipped redundant breath-group and frame hide work on unchanged state during combat evaluations.
+- **Hardened shared diagnostics (`NemDiagnostics` v3 rev 3).** Guarded `FormatLog` format strings and stringified `SafeText` output with `canaccessvalue`, and coerced non-string/non-number log arguments for Lua 5.1 safety.
+
+### Addon Metadata & Visual Polish
+
+- **Added Combat addon category and refreshed logo.** Added `## Category-enUS: Combat` to Retail and WoW Forever `.toc` files and updated `Media/logo.tga` to the approved V4A recolored icon.
+
 ## v12.1.24 — December 22, 2026
 
 ### Hot-Path Performance

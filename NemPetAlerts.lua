@@ -24,7 +24,7 @@ local function IsAccessible(value)
     return ok and not issecretvalue(accessible) and accessible == true
 end
 
-local NPA_VERSION = "v12.1.24"
+local NPA_VERSION = "v12.1.25"
 
 -- Shared Nem diagnostics logger, nil until PLAYER_LOGIN registers this addon as a source.
 local NPADiag
@@ -141,6 +141,40 @@ NPA.activeModule    = nil
 NPA.activeModuleKey = nil
 
 local PROFILE_ALERT_SUFFIXES = { "Enabled", "SoundEnabled", "SoundName", "AlertText" }
+-- Consolidated hot-path helpers and scratch-free constants (keeps file-chunk locals well under Lua 5.1's 200 cap).
+local hot = {
+    deadOrMissingEvidence = { "fakeDeath", "petInCC", "healPet", "petPassive", "petNotAttacking" },
+    partyUnits            = { "party1", "party2", "party3", "party4" },
+    raidUnits             = {},
+    singleTierMaps        = { [1] = { [1] = true }, [2] = { [2] = true }, [3] = { [3] = true }, [4] = { [4] = true } },
+    riseOptsImmediate     = { immediate = true },
+    riseOptsAnimated      = { immediate = false },
+    flashStyleCacheUI     = nil,
+    flashStyleCache       = {},
+}
+for i = 1, 40 do hot.raidUnits[i] = "raid" .. i end
+
+function hot.ReadField(tbl, key)
+    return tbl[key]
+end
+
+function hot.Equals(a, b)
+    return a == b
+end
+
+function hot.ReadColorAlpha(color)
+    local _, _, _, a = color:GetRGBA()
+    return a
+end
+
+function hot.CheckNoPetSuppress(fn, arg)
+    local value = NPA.ReadBoolean(fn, arg)
+    if value == nil then
+        NPA.unknownChecks.noPet = true
+        return true
+    end
+    return value == true
+end
 
 function NPA:RegisterSpec(key, mod)
     assert(type(key) == "string" and key ~= "", "NPA spec key must be a non-empty string")
@@ -178,7 +212,7 @@ function NPA:RegisterSpec(key, mod)
         end
         if exists == false or dead == true then
             NPA.ResetNotAttackingState()
-            for _, label in ipairs({ "fakeDeath", "petInCC", "healPet", "petPassive", "petNotAttacking" }) do
+            for _, label in ipairs(hot.deadOrMissingEvidence) do
                 NPA.checkEvidence[label] = false
             end
             if exists == false then NPA.checkEvidence.tauntAuto = false end
@@ -217,9 +251,7 @@ local function FindActiveModule(allowCache)
     if not currentSpecID then return nil, nil end
     for key, mod in pairs(NPA.specModules) do
         if mod.class == activeClass then
-            local ok, match = pcall(function()
-                return mod.specID == currentSpecID
-            end)
+            local ok, match = pcall(hot.Equals, mod.specID, currentSpecID)
             if ok and match then
                 return key, mod, currentSpecID
             end
@@ -1468,11 +1500,12 @@ end
 
 function NPA.ShouldSuppressNoPet()
     -- An unavailable suppression condition cannot establish permission to summon.
-    for _, read in ipairs({ { IsMounted }, { IsFlying }, { UnitOnTaxi, "player" },
-        { UnitInVehicle, "player" }, { UnitIsDeadOrGhost, "player" } }) do
-        local value = NPA.ReadBoolean(read[1], read[2])
-        if value == nil then NPA.unknownChecks.noPet = true; return true end
-        if value then return true end
+    if hot.CheckNoPetSuppress(IsMounted)
+        or hot.CheckNoPetSuppress(IsFlying)
+        or hot.CheckNoPetSuppress(UnitOnTaxi, "player")
+        or hot.CheckNoPetSuppress(UnitInVehicle, "player")
+        or hot.CheckNoPetSuppress(UnitIsDeadOrGhost, "player") then
+        return true
     end
     if C_PlayerInfo and C_PlayerInfo.GetGlidingInfo then
         local ok, gliding, canGlide = pcall(C_PlayerInfo.GetGlidingInfo)
@@ -1716,9 +1749,10 @@ function NPA.IsTauntGroupConditionMet()
     if count < 5 and instanceType ~= "party" and instanceType ~= "raid" then return false end
     local raid = NPA.ReadBoolean(IsInRaid)
     if raid == nil then return nil end
+    local units = raid and hot.raidUnits or hot.partyUnits
     local unknown = false
     for i = 1, raid and count or 4 do
-        local unit = (raid and "raid" or "party") .. i
+        local unit = units[i]
         local exists = NPA.ReadBoolean(UnitExists, unit)
         if exists == true then
             local okRole, role = pcall(UnitGroupRolesAssigned, unit)
@@ -1757,7 +1791,7 @@ function NPA.GetPetHealthWarningAlpha()
     -- This is an opaque display result, not evidence for a gameplay decision.
     -- Extract and forward its alpha without testing the color or its channels.
     -- Some clients ignore the curve overload and return a bare number.
-    local okAlpha, a = pcall(function() return select(4, color:GetRGBA()) end)
+    local okAlpha, a = pcall(hot.ReadColorAlpha, color)
     if not okAlpha then return nil end
     -- Separate readable success from the opaque scalar. Callers never inspect alpha.
     return a, true
@@ -1775,7 +1809,7 @@ end
 -- namespace member first and keep the global as a fallback only.
 local function SpecFn(member, legacy)
     if type(C_SpecializationInfo) == "table" then
-        local ok, fn = pcall(function() return C_SpecializationInfo[member] end)
+        local ok, fn = pcall(hot.ReadField, C_SpecializationInfo, member)
         if ok and type(fn) == "function" then return fn end
     end
     if type(legacy) == "function" then return legacy end
@@ -1995,6 +2029,33 @@ end
 -- ============================================================
 -- Display Frame
 -- ============================================================
+function hot.SyncBreathTier(f, targetTier)
+    local bg = f.breathGroup
+    if not bg then return end
+    local db = NPA.db
+    local style = (db and db.flashStyle) or "pulse"
+    local enabled = (db and db.flash) and true or false
+    if f._syncedBreathGroup == bg
+        and f._syncedBreathTier == targetTier
+        and f._syncedBreathStyle == style
+        and f._syncedBreathEnabled == enabled then
+        return
+    end
+    if f._syncedBreathGroup == bg
+        and (f._syncedBreathStyle ~= style or f._syncedBreathEnabled ~= enabled) then
+        bg:Configure(style, enabled)
+    end
+    local tierMap
+    if targetTier ~= 0 then
+        tierMap = hot.singleTierMaps[targetTier] or { [targetTier] = true }
+    end
+    bg:SyncActiveTiers(tierMap)
+    f._syncedBreathGroup   = bg
+    f._syncedBreathTier    = targetTier
+    f._syncedBreathStyle   = style
+    f._syncedBreathEnabled = enabled
+end
+
 local function SyncHealBreath(shouldPlay)
     local f = NPA.display
     if not f or not f.healAnimFrame then return end
@@ -2002,10 +2063,25 @@ local function SyncHealBreath(shouldPlay)
     local db = NPA.db
     local style = (db and db.flashStyle) or "pulse"
     local enabled = (db and db.flash) and true or false
+    local wantPlay = (shouldPlay and enabled) and true or false
     if UI and UI.ApplyBreathingAnimation then
-        local _, ag = UI.ApplyBreathingAnimation(
-            f.healAnimFrame, UI.PRIO_HIGH, style, enabled, shouldPlay and enabled)
-        f.healFlashGroup = ag
+        local ag = f.healFlashGroup
+        local agPlaying = ag and ag.IsPlaying and ag:IsPlaying() and true or false
+        if f._healBreathAnimFrame == f.healAnimFrame
+            and f._healBreathStyle == style
+            and f._healBreathEnabled == enabled
+            and f._healBreathPlaying == wantPlay
+            and ag ~= nil
+            and agPlaying == wantPlay then
+            return
+        end
+        local _, newAg = UI.ApplyBreathingAnimation(
+            f.healAnimFrame, UI.PRIO_HIGH, style, enabled, wantPlay)
+        f.healFlashGroup = newAg
+        f._healBreathAnimFrame = f.healAnimFrame
+        f._healBreathStyle = style
+        f._healBreathEnabled = enabled
+        f._healBreathPlaying = wantPlay
     elseif f.healAnimFrame.SetAlpha then
         f.healAnimFrame:SetAlpha(1)
     end
@@ -2038,6 +2114,10 @@ local function ApplyFlashStyle()
     local enabled = (db and db.flash) and true or false
     if f.breathGroup then
         f.breathGroup:Configure(style, enabled)
+        f._syncedBreathGroup   = f.breathGroup
+        f._syncedBreathStyle   = style
+        f._syncedBreathEnabled = enabled
+        f._syncedBreathTier    = nil
     end
     SyncHealBreath(f.healPetFrame and f.healPetFrame:IsShown())
 end
@@ -2060,16 +2140,39 @@ end
 function NPA.GetFlashStyle()
     local db = NPA.db
     local UI = ns.UI
+    local rawStyle = (db and db.flashStyle) or "pulse"
+    local enabled = (db and db.flash) and true or false
     if UI and UI.ResolveBreathSpec then
-        local spec = UI.ResolveBreathSpec(UI.PRIO_CRITICAL, (db and db.flashStyle) or "pulse", db and db.flash)
+        if hot.flashStyleCacheUI ~= UI then
+            wipe(hot.flashStyleCache)
+            hot.flashStyleCacheUI = UI
+        end
+        local norm = "pulse"
+        if not enabled then
+            norm = "static"
+        elseif type(rawStyle) == "string" then
+            local lower = rawStyle:lower()
+            if lower == "static" or lower == "fade" or lower == "pulse" then
+                norm = lower
+            end
+        end
+        local cached = hot.flashStyleCache[norm]
+        if cached then
+            return cached[1], cached[2], cached[3]
+        end
+        local spec = UI.ResolveBreathSpec(UI.PRIO_CRITICAL, rawStyle, enabled)
+        local fromA, toA, dur
         if not spec.enabled then
             local fallback = UI.ResolveBreathSpec(UI.PRIO_CRITICAL, "pulse", true)
-            return 1, 1, fallback.duration
+            fromA, toA, dur = 1, 1, fallback.duration
+        else
+            fromA, toA, dur = spec.fromAlpha, spec.toAlpha, spec.duration
         end
-        return spec.fromAlpha, spec.toAlpha, spec.duration
+        hot.flashStyleCache[norm] = { fromA, toA, dur }
+        return fromA, toA, dur
     end
-    local s = FLASH_STYLES[(db and db.flashStyle) or "pulse"] or FLASH_STYLES.pulse
-    if not (db and db.flash) then return 1, 1, s.dur end
+    local s = FLASH_STYLES[rawStyle] or FLASH_STYLES.pulse
+    if not enabled then return 1, 1, s.dur end
     return s.from, s.to, s.dur
 end
 
@@ -2247,18 +2350,34 @@ end
 local function HideRowFrame(row, immediate)
     if not row then return end
     local UI = ns.UI
-    if row.frame then
+    local frame = row.frame
+    if frame then
+        local shown = frame.IsShown and frame:IsShown()
+        local dissolving = UI and UI.IsFrameDissolving and UI.IsFrameDissolving(frame)
+        local riseAG = rawget(frame, "_nemRiseAG")
+        local rising = riseAG and riseAG.IsPlaying and riseAG:IsPlaying()
+        if not shown and not dissolving and not rising then
+            if row.textFS and row.textFS:IsShown() then row.textFS:Hide() end
+            return
+        end
         if UI and UI.DissolveFrame then
-            UI.DissolveFrame(row.frame, {
-                immediate  = immediate and true or false,
-                onFinished = function() row.textFS:Hide() end,
-            })
+            local opts = immediate and row._dissolveOptsImm or row._dissolveOpts
+            if not opts then
+                local onFinished = row._hideTextFS
+                if not onFinished then
+                    onFinished = function() row.textFS:Hide() end
+                    row._hideTextFS = onFinished
+                end
+                opts = { immediate = immediate and true or false, onFinished = onFinished }
+                if immediate then row._dissolveOptsImm = opts else row._dissolveOpts = opts end
+            end
+            UI.DissolveFrame(frame, opts)
             if immediate then row.textFS:Hide() end
         else
-            row.frame:Hide()
+            frame:Hide()
             row.textFS:Hide()
         end
-    else
+    elseif row.textFS and row.textFS:IsShown() then
         row.textFS:Hide()
     end
 end
@@ -2269,7 +2388,7 @@ local function ShowRowFrame(row, immediate)
     row.textFS:Show()
     if row.frame then
         if UI and UI.RiseFrame then
-            UI.RiseFrame(row.frame, { immediate = immediate and true or false })
+            UI.RiseFrame(row.frame, immediate and hot.riseOptsImmediate or hot.riseOptsAnimated)
         else
             row.frame:SetAlpha(1)
             row.frame:Show()
@@ -2583,15 +2702,15 @@ local function SetDisplaySlot(idx, keepHealth, immediate)
             DiagLog("show", "CLEAR (was slot %s)", tostring(coreState.currentMessage))
         end
         if f.flashGroup:IsPlaying() then f.flashGroup:Stop() end
-        if f.breathGroup then f.breathGroup:SyncActiveTiers(nil) end
+        hot.SyncBreathTier(f, 0)
         f:SetAlpha(1)
         for i, row in ipairs(f.alertRows) do
             if not (mod and mod.hasHealPet and i == healPetIdx) then
                 HideRowFrame(row, immediate)
             end
         end
-        if f.testHealFrame then f.testHealFrame:Hide() end
-        if f.testHealFS    then f.testHealFS:Hide()    end
+        if f.testHealFrame and f.testHealFrame:IsShown() then f.testHealFrame:Hide() end
+        if f.testHealFS    and f.testHealFS:IsShown()    then f.testHealFS:Hide()    end
         coreState.currentMessage = nil
         SafeCall("DisplayCue", MaybeFireDisplayCue, nil)
         return
@@ -2617,9 +2736,7 @@ local function SetDisplaySlot(idx, keepHealth, immediate)
 
     local activeRow = f.alertRows[idx]
     local activeTier = (activeRow and activeRow.tier) or VOICE_PRIO_NORMAL
-    if f.breathGroup then
-        f.breathGroup:SyncActiveTiers({ [activeTier] = true })
-    end
+    hot.SyncBreathTier(f, activeTier)
     if NPA.db.flash then
         if not f.flashGroup:IsPlaying() then f.flashGroup:Play() end
     else
@@ -2634,28 +2751,30 @@ NPA.SetDisplaySlot = SetDisplaySlot
 
 -- Health is presentation-only: its secret alpha never chooses an alert, hides
 -- an ordinary warning, or triggers sound. Its own guard contains display errors.
+function hot.UpdateHealthPresentationBody()
+    local f, mod, db = NPA.display, NPA.activeModule, NPA.db
+    local idx = mod and mod.healPetAlertIndex
+    local alert = idx and mod.alerts[idx]
+    if not f or not f.healPetFrame or not mod or not mod.hasHealPet
+        or not alert or not db or not db[alert.key .. "Enabled"]
+        or NPA.unknownChecks.all or NPA.PetAlive() ~= true then
+        ClearHealthPresentation()
+        return
+    end
+    local alpha, known = NPA.GetPetHealthWarningAlpha()
+    if known ~= true then ClearHealthPresentation(); return end
+    f.healPetFrame:SetAlpha(alpha)
+    if not f.alertRows[idx].textFS:IsShown() then
+        f.alertRows[idx].textFS:Show()
+    end
+    if not f.healPetFrame:IsShown() then
+        f.healPetFrame:Show()
+    end
+    SyncHealBreath(true)
+end
+
 local function UpdateHealthPresentation()
-    local ok = SafeCall("HealPetPresentation", function()
-        local f, mod, db = NPA.display, NPA.activeModule, NPA.db
-        local idx = mod and mod.healPetAlertIndex
-        local alert = idx and mod.alerts[idx]
-        if not f or not f.healPetFrame or not mod or not mod.hasHealPet
-            or not alert or not db or not db[alert.key .. "Enabled"]
-            or NPA.unknownChecks.all or NPA.PetAlive() ~= true then
-            ClearHealthPresentation()
-            return
-        end
-        local alpha, known = NPA.GetPetHealthWarningAlpha()
-        if known ~= true then ClearHealthPresentation(); return end
-        f.healPetFrame:SetAlpha(alpha)
-        if not f.alertRows[idx].textFS:IsShown() then
-            f.alertRows[idx].textFS:Show()
-        end
-        if not f.healPetFrame:IsShown() then
-            f.healPetFrame:Show()
-        end
-        SyncHealBreath(true)
-    end)
+    local ok = SafeCall("HealPetPresentation", hot.UpdateHealthPresentationBody)
     if not ok then ClearHealthPresentation()
     else NPA._errors.HealPetPresentation = nil end
 end
@@ -2741,7 +2860,10 @@ function NPA._evaluateBody(presentationOnly)
         end
 
         coreState.currentMessage = "TEST"
-        if f.breathGroup then f.breathGroup:SyncActiveTiers(activeTiers) end
+        if f.breathGroup then
+            f.breathGroup:SyncActiveTiers(activeTiers)
+            f._syncedBreathTier = nil
+        end
         if NPA.db.flash then
             if not f.flashGroup:IsPlaying() then f.flashGroup:Play() end
         else
@@ -5506,8 +5628,17 @@ end
 local function CallModuleEvent(mod, db, event, ...)
     if not mod or not mod.OnEvent then return true, false end
     local eventStarted = perf.enabled and PerfNow() or nil
-    local ok, handled = SafeResult("OnEvent:" .. (mod.specName or "?") .. ":" .. event,
-        mod.OnEvent, mod, db, event, ...)
+    local labels = mod._onEventLabels
+    if not labels then
+        labels = {}
+        mod._onEventLabels = labels
+    end
+    local errLabel = labels[event]
+    if not errLabel then
+        errLabel = "OnEvent:" .. (mod.specName or "?") .. ":" .. tostring(event)
+        labels[event] = errLabel
+    end
+    local ok, handled = SafeResult(errLabel, mod.OnEvent, mod, db, event, ...)
     if not ok then
         -- The callback did not establish a falling edge. Hide unproven advice
         -- without donating its successfully announced semantic episode.

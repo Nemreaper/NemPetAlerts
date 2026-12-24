@@ -1,9 +1,10 @@
 ## Interface: 120200, 120107, 120105, 120100, 120007, 120005, 120001
 ## Title: Nem: Pet Alerts
 ## Notes: Pet status warnings for all pet classes. Type /npa to open options.
+## Category-enUS: Combat
 ## IconTexture: Interface\AddOns\NemPetAlerts\Media\logo
 ## Author: Nemreaper
-## Version: 12.1.24
+## Version: 12.1.25
 ## SavedVariables: NemPetAlertsSV, NemDiagnosticsDB
 ## X-License: MIT
 
