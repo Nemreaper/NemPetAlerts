@@ -1,3 +1,4 @@
+local _, ns = ...
 local NPA = rawget(_G, "NemPetAlerts")
 local projectID, camelotID = rawget(_G, "WOW_PROJECT_ID"), rawget(_G, "WOW_PROJECT_CAMELOT")
 if type(NPA) ~= "table" or projectID == nil or projectID ~= camelotID then return end
@@ -6,9 +7,11 @@ local Forever = NPA.Forever
 local Talents = NPA.ForeverTalents
 if not (Forever and Talents) then return end
 
+local Client         = (ns and ns.Client) or NPA._client
+local Guard          = (ns and ns.Guard) or NPA._guard
 local UnitIsDead     = function() return NPA.PetDead() end
 local Check          = NPA.Check
-local IsAccessible   = Forever.IsAccessible
+local IsAccessible   = Guard.IsAccessible
 local DebugValue     = Forever.DebugValue
 
 -- Spec Constants
@@ -123,29 +126,23 @@ end
 -- (combat included) is a plain "no" rather than UNKNOWN (David, 2026-11-10).
 local function PetNeedsFeeding()
     if NPA.PetAlive() ~= true then return false end
-    if NPA.ReadBoolean(InCombatLockdown) ~= false then return false end
+    if Client.IsInCombat() ~= false then return false end
     if IsHunterPet() ~= true then return false end
     local happiness = ReadPetHappiness()
     if happiness == nil then return false end
     local threshold = (NPA.db and NPA.db.feedPetThreshold == HAPPINESS_CONTENT)
         and HAPPINESS_CONTENT or HAPPINESS_UNHAPPY
     if happiness > threshold then return false end
-    for _, read in ipairs({ { IsMounted }, { UnitOnTaxi, "player" }, { UnitInVehicle, "player" },
-        { UnitIsDeadOrGhost, "player" } }) do
-        if NPA.ReadBoolean(read[1], read[2]) ~= false then return false end
-    end
+    if Guard.PlayerInTransitOrDead() ~= false then return false end
     return NPA.UnitHasAuraSpell("pet", "HELPFUL", SPELL_FEED_PET_EFFECT) == false
 end
 
 local function HunterNeedsAmmo()
-    if NPA.ReadBoolean(InCombatLockdown) ~= false then return false end
-    for _, read in ipairs({ { IsMounted }, { UnitOnTaxi, "player" }, { UnitInVehicle, "player" },
-        { UnitIsDeadOrGhost, "player" } }) do
-        if NPA.ReadBoolean(read[1], read[2]) ~= false then return false end
-    end
+    if Client.IsInCombat() ~= false then return false end
+    if Guard.PlayerInTransitOrDead() ~= false then return false end
     local unitUsesAmmo = rawget(_G, "UnitUsesAmmo")
     if type(unitUsesAmmo) == "function" then
-        if NPA.ReadBoolean(unitUsesAmmo, "player") ~= true then return false end
+        if Guard.ReadBool(unitUsesAmmo, "player") ~= true then return false end
     end
     local ammoSlot = rawget(_G, "INVSLOT_AMMO")
     if type(ammoSlot) ~= "number" then ammoSlot = 0 end
@@ -170,6 +167,10 @@ local function HunterNeedsAmmo()
     return count < LOW_AMMO_THRESHOLD
 end
 
+local function IsValidFeedPetThreshold(value)
+    return value == HAPPINESS_UNHAPPY or value == HAPPINESS_CONTENT
+end
+
 -- Module Table
 local HunterForever = {
     class             = "HUNTER",
@@ -180,31 +181,48 @@ local HunterForever = {
     defaults          = DEFAULTS,
     state             = state,
     hasHealPet        = true,
-    hasFeedPet        = true,
     healPetAlertIndex = 5,
+    scalarValidators  = {
+        feedPetThreshold = IsValidFeedPetThreshold,
+    },
 
     extraEvents = {
-        "PLAYER_MOUNT_DISPLAY_CHANGED",
-        "PET_BAR_UPDATE",
-        "PET_BAR_UPDATE_USABLE",
-        "PET_UI_UPDATE",
         "GROUP_ROSTER_UPDATE",
         "BAG_UPDATE_DELAYED",
         "PLAYER_EQUIPMENT_CHANGED",
     },
 
     extraUnitEvents = {
-        { "UNIT_PET", "player" },
-        { "UNIT_AURA", "player", "pet" },
-        { "UNIT_FLAGS", "player", "pet" },
-        { "UNIT_ENTERED_VEHICLE", "player" },
-        { "UNIT_EXITED_VEHICLE", "player" },
-        { "UNIT_HEALTH", "pet" },
-        { "UNIT_MAXHEALTH", "pet" },
         { "UNIT_HAPPINESS", "pet" },
         { "UNIT_INVENTORY_CHANGED", "player" },
     },
 }
+
+function HunterForever:GetStatusBanner(_, L)
+    if Talents.IsTaken(TALENT_LONE_WOLF) == true then
+        return {
+            tone = "info",
+            text = L["Lone Wolf active — Call Pet alerts are paused."],
+        }
+    end
+    return nil
+end
+
+function HunterForever:GetThresholdControls(L)
+    return {
+        {
+            kind    = "segmented",
+            key     = "feedPetThreshold",
+            field   = "feedSeg",
+            label   = L["Feed Pet Threshold"],
+            default = HAPPINESS_UNHAPPY,
+            items   = {
+                { value = HAPPINESS_UNHAPPY, text = L["Unhappy"] },
+                { value = HAPPINESS_CONTENT, text = L["Content"] },
+            },
+        },
+    }
+end
 
 -- ShouldRun
 function HunterForever:ShouldRun(db)
@@ -275,76 +293,12 @@ function HunterForever:GetHighestPriorityAlert(db)
     return nil
 end
 
--- OnEvent
-function HunterForever:OnEvent(db, event, ...)
-    if event == "UNIT_PET" then
-        local unit = ...
-        if unit == "player" then
-            if NPA.PetAlive() == true then
-                state.petResurrecting = false
-            end
-            NPA.Evaluate()
-            NPA.ScheduleEvaluate(0.1)
-        end
-        return true
-    end
-
-    if event == "UNIT_AURA" then
-        if NPA.ReadBoolean(InCombatLockdown) ~= false then return true end
-        local unit = ...
-        if unit == "pet" or unit == "player" then
-            NPA.ScheduleEvaluate(0.1)
-        end
-        return true
-    end
-
-    if event == "UNIT_HEALTH" or event == "UNIT_MAXHEALTH" then
-        NPA.OnPetHealth()
-        return true
-    end
-
+-- Spec-specific event hook (universal pet-lifecycle events are routed by core)
+function HunterForever:OnCustomEvent(_, event)
     if event == "UNIT_HAPPINESS" then
         NPA.Evaluate()
         return true
     end
-
-    if event == "UNIT_FLAGS" or event == "PLAYER_MOUNT_DISPLAY_CHANGED" then
-        local unit = (event == "UNIT_FLAGS") and (...) or "player"
-        if unit == "player" or unit == "pet" then
-            NPA.Evaluate()
-            if unit == "player" then NPA.ScheduleEvaluate(0.1) end
-        end
-        return true
-    end
-
-    if event == "UNIT_ENTERED_VEHICLE" or event == "UNIT_EXITED_VEHICLE" then
-        local unit = ...
-        if unit == "player" then
-            NPA.Evaluate()
-            NPA.ScheduleEvaluate(0.1)
-        end
-        return true
-    end
-
-    if event == "UNIT_TARGET" then
-        local unit = ...
-        if unit == "pet" then NPA.Evaluate() end
-        return true
-    end
-
-    if event == "PLAYER_REGEN_DISABLED" then
-        NPA.ResetNotAttackingState()
-        NPA.Evaluate()
-        NPA.ScheduleEvaluate()
-        return true
-    end
-
-    if event == "PLAYER_REGEN_ENABLED" then
-        NPA.ResetNotAttackingState()
-        NPA.Evaluate()
-        return true
-    end
-
     return false
 end
 

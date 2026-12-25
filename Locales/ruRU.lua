@@ -212,7 +212,7 @@ L:RegisterLocale("ruRU", {
     ["Compact Rows"] = "Компактно",
     ["Copied!"] = "Скопировано!",
     ["Current Profile"] = "Текущий профиль",
-    ["Disable in Town"] = "Отключать в городе",
+    ["Disable in Town / Rest Areas"] = "Отключить в городах / зонах отдыха",
     ["Drums"] = "Drums",
     ["Expand"] = "Развернуть",
     ["Filter alerts..."] = "Фильтр оповещений...",
@@ -279,6 +279,7 @@ L:RegisterLocale("ruRU", {
     ["Only Hunter and Warlock are supported on WoW Forever."] = "В WoW Forever поддерживаются только Охотник и Чернокнижник.",
     ["Play Cue"] = "Прослушать",
     ["Unsupported"] = "Не поддерживается",
+    ["Visual label only on WoW Forever until Forever crowd-control spell lists are verified."] = "В WoW Forever только визуальная метка, пока списки заклинаний контроля не проверены.",
 })
 
 -- Localized voice cues. Sound NAMES are stable saved-var keys; only the

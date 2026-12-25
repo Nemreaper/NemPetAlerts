@@ -212,7 +212,7 @@ L:RegisterLocale("deDE", {
     ["Compact Rows"] = "Kompakt",
     ["Copied!"] = "Kopiert!",
     ["Current Profile"] = "Aktuelles Profil",
-    ["Disable in Town"] = "In Städten aus",
+    ["Disable in Town / Rest Areas"] = "In Städten / Ruhebereichen deaktivieren",
     ["Drums"] = "Trommeln",
     ["Expand"] = "Ausklappen",
     ["Filter alerts..."] = "Alarme filtern...",
@@ -279,6 +279,7 @@ L:RegisterLocale("deDE", {
     ["Only Hunter and Warlock are supported on WoW Forever."] = "Auf WoW Forever werden nur Jäger und Hexenmeister unterstützt.",
     ["Play Cue"] = "Abspielen",
     ["Unsupported"] = "Nicht unterstützt",
+    ["Visual label only on WoW Forever until Forever crowd-control spell lists are verified."] = "Auf WoW Forever nur als visuelle Beschriftung, bis die CC-Zauberlisten geprüft sind.",
 })
 
 -- Localized voice cues. Sound NAMES are stable saved-var keys; only the

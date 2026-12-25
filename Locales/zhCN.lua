@@ -212,7 +212,7 @@ L:RegisterLocale("zhCN", {
     ["Compact Rows"] = "紧凑视图",
     ["Copied!"] = "已复制！",
     ["Current Profile"] = "当前配置文件",
-    ["Disable in Town"] = "在城镇中禁用",
+    ["Disable in Town / Rest Areas"] = "在主城 / 休息区禁用",
     ["Drums"] = "Drums",
     ["Expand"] = "展开",
     ["Filter alerts..."] = "筛选警报...",
@@ -279,6 +279,7 @@ L:RegisterLocale("zhCN", {
     ["Only Hunter and Warlock are supported on WoW Forever."] = "WoW Forever 仅支持猎人与术士。",
     ["Play Cue"] = "试听语音",
     ["Unsupported"] = "不支持",
+    ["Visual label only on WoW Forever until Forever crowd-control spell lists are verified."] = "在 WoW Forever 中当前仅显示文字标签，待群控法术列表核实后再启用语音。",
 })
 
 -- Localized voice cues. Sound NAMES are stable saved-var keys; only the

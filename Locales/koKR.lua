@@ -212,7 +212,7 @@ L:RegisterLocale("koKR", {
     ["Compact Rows"] = "간략히 보기",
     ["Copied!"] = "복사됨!",
     ["Current Profile"] = "현재 프로필",
-    ["Disable in Town"] = "마을에서 비활성화",
+    ["Disable in Town / Rest Areas"] = "마을 / 휴식 지역에서 비활성화",
     ["Drums"] = "Drums",
     ["Expand"] = "펼치기",
     ["Filter alerts..."] = "알림 검색...",
@@ -279,6 +279,7 @@ L:RegisterLocale("koKR", {
     ["Only Hunter and Warlock are supported on WoW Forever."] = "WoW Forever에서는 사냥꾼과 흑마법사만 지원됩니다.",
     ["Play Cue"] = "음성 재생",
     ["Unsupported"] = "미지원",
+    ["Visual label only on WoW Forever until Forever crowd-control spell lists are verified."] = "WoW Forever에서는 군중 제어 주문 목록이 검증될 때까지 시각적 표시만 지원됩니다.",
 })
 
 -- Localized voice cues. Sound NAMES are stable saved-var keys; only the

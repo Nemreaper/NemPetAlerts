@@ -1,3 +1,4 @@
+local _, ns = ...
 local NPA = rawget(_G, "NemPetAlerts")
 local projectID, camelotID = rawget(_G, "WOW_PROJECT_ID"), rawget(_G, "WOW_PROJECT_CAMELOT")
 if type(NPA) ~= "table" or projectID == nil or projectID ~= camelotID then return end
@@ -6,9 +7,11 @@ local Forever = NPA.Forever
 local Talents = NPA.ForeverTalents
 if not (Forever and Talents) then return end
 
+local Client         = (ns and ns.Client) or NPA._client
+local Guard          = (ns and ns.Guard) or NPA._guard
 local UnitIsDead     = function() return NPA.PetDead() end
 local Check          = NPA.Check
-local IsAccessible   = Forever.IsAccessible
+local IsAccessible   = Guard.IsAccessible
 local DebugValue     = Forever.DebugValue
 
 -- Spec Constants
@@ -118,11 +121,8 @@ local function AnyDrainSoulKnown()
 end
 
 local function WarlockNeedsSoulShards()
-    if NPA.ReadBoolean(InCombatLockdown) ~= false then return false end
-    for _, read in ipairs({ { IsMounted }, { UnitOnTaxi, "player" }, { UnitInVehicle, "player" },
-        { UnitIsDeadOrGhost, "player" } }) do
-        if NPA.ReadBoolean(read[1], read[2]) ~= false then return false end
-    end
+    if Client.IsInCombat() ~= false then return false end
+    if Guard.PlayerInTransitOrDead() ~= false then return false end
     if not AnyDrainSoulKnown() then return false end
     local cItem = rawget(_G, "C_Item")
     local getItemCount = type(cItem) == "table" and cItem.GetItemCount
@@ -135,25 +135,9 @@ local function WarlockNeedsSoulShards()
 end
 
 -- Sacrifice Buff Detection
--- One aura pass covers every demon's buff.
+-- One aura pass covers every demon's buff via shared ns.Guard.UnitHasAnyAuraSpell.
 local function IsWarlockSacBuffActive()
-    local auras = NPA.ReadUnitAuras("player", "HELPFUL")
-    if not auras then return nil end
-    local unknown = false
-    for _, aura in ipairs(auras) do
-        if IsAccessible(aura) and type(aura) == "table" then
-            local id = aura.spellId
-            if IsAccessible(id) and type(id) == "number" then
-                if SAC_BUFF_IDS[id] then return true end
-            else
-                unknown = true
-            end
-        else
-            unknown = true
-        end
-    end
-    if unknown then return nil end
-    return false
+    return Guard.UnitHasAnyAuraSpell("player", "HELPFUL", SAC_BUFF_IDS)
 end
 
 -- Sacrifice is the Destruction-style flow only when Soul Link does not want the demon kept
@@ -213,29 +197,31 @@ local WarlockForever = {
     testSlots         = TEST_SLOTS,
     defaults          = DEFAULTS,
     state             = state,
-    hasHealPet        = true,
-    healPetAlertIndex = 6,
+    hasHealPet              = true,
+    healPetAlertIndex       = 6,
+    cueInvalidatingSpellIDs = {
+        [SACRIFICE_SPELL] = true,
+    },
 
     extraEvents = {
-        "PLAYER_MOUNT_DISPLAY_CHANGED",
-        "PET_BAR_UPDATE",
-        "PET_BAR_UPDATE_USABLE",
-        "PET_UI_UPDATE",
         "GROUP_ROSTER_UPDATE",
         "BAG_UPDATE_DELAYED",
     },
 
     extraUnitEvents = {
-        { "UNIT_PET", "player" },
-        { "UNIT_AURA", "player", "pet" },
-        { "UNIT_FLAGS", "player", "pet" },
-        { "UNIT_ENTERED_VEHICLE", "player" },
-        { "UNIT_EXITED_VEHICLE", "player" },
-        { "UNIT_HEALTH", "pet" },
-        { "UNIT_MAXHEALTH", "pet" },
         { "UNIT_SPELLCAST_SUCCEEDED", "player" },
     },
 }
+
+function WarlockForever:GetStatusBanner(_, L)
+    if Talents.IsTaken(TALENT_SACRIFICE) == true then
+        return {
+            tone = "info",
+            text = L["Demonic Sacrifice active — live alerts track your sacrifice buff."],
+        }
+    end
+    return nil
+end
 
 -- ShouldRun
 function WarlockForever:ShouldRun(db)
@@ -346,87 +332,22 @@ function WarlockForever:GetHighestPriorityAlert(db)
     return nil
 end
 
--- OnEvent
-function WarlockForever:OnEvent(db, event, ...)
-    if event == "UNIT_SPELLCAST_SUCCEEDED" then
-        local unit, _, spellID = ...
-        if unit == "player" and IsAccessible(spellID)
-            and type(spellID) == "number" and spellID == SACRIFICE_SPELL then
-            state.sacGraceUntil = GetTime() + 1.5
-            NPA.Defer("sacrifice-grace", 1.5, NPA.Evaluate)
-            NPA.Evaluate()
-        end
-        return true
-    end
-
-    if event == "UNIT_PET" then
-        local unit = ...
-        if unit == "player" then
-            if NPA.PetAlive() == true then
-                state.petResurrecting = false
-            end
-            NPA.Evaluate()
-            NPA.ScheduleEvaluate(0.1)
-        end
-        return true
-    end
-
-    if event == "UNIT_AURA" then
-        if NPA.ReadBoolean(InCombatLockdown) ~= false then return true end
-        local unit = ...
-        if unit == "pet" or unit == "player" then
-            NPA.ScheduleEvaluate(0.1)
-        end
-        return true
-    end
-
-    if event == "UNIT_HEALTH" or event == "UNIT_MAXHEALTH" then
-        NPA.OnPetHealth()
-        return true
-    end
-
-    if event == "UNIT_FLAGS" or event == "PLAYER_MOUNT_DISPLAY_CHANGED" then
-        local unit = (event == "UNIT_FLAGS") and (...) or "player"
-        if unit == "player" or unit == "pet" then
-            NPA.Evaluate()
-            if unit == "player" then NPA.ScheduleEvaluate(0.1) end
-        end
-        return true
-    end
-
-    if event == "UNIT_ENTERED_VEHICLE" or event == "UNIT_EXITED_VEHICLE" then
-        local unit = ...
-        if unit == "player" then
-            NPA.Evaluate()
-            NPA.ScheduleEvaluate(0.1)
-        end
-        return true
-    end
-
-    if event == "UNIT_TARGET" then
-        local unit = ...
-        if unit == "pet" then NPA.Evaluate() end
-        return true
-    end
-
-    if event == "PLAYER_REGEN_DISABLED" then
-        NPA.ResetNotAttackingState()
+-- Spec-specific event hooks (universal pet-lifecycle events are routed by core)
+function WarlockForever:OnSpellCastSucceeded(_, unit, _, spellID)
+    if unit == "player" and IsAccessible(spellID)
+        and type(spellID) == "number" and spellID == SACRIFICE_SPELL then
+        state.sacGraceUntil = GetTime() + 1.5
+        NPA.Defer("sacrifice-grace", 1.5, NPA.Evaluate)
         NPA.Evaluate()
-        NPA.ScheduleEvaluate()
-        return true
     end
+    return true
+end
 
-    if event == "PLAYER_REGEN_ENABLED" then
-        NPA.ResetNotAttackingState()
-        if Talents.IsTaken(TALENT_SACRIFICE) then
-            state.sacGraceUntil = GetTime() + 1.5
-            NPA.Defer("sacrifice-grace", 1.5, NPA.Evaluate)
-        end
-        NPA.Evaluate()
-        return true
+function WarlockForever:OnCombatLeft()
+    if Talents.IsTaken(TALENT_SACRIFICE) then
+        state.sacGraceUntil = GetTime() + 1.5
+        NPA.Defer("sacrifice-grace", 1.5, NPA.Evaluate)
     end
-
-    return false
 end
 
 -- Debug

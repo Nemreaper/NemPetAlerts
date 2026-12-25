@@ -2,10 +2,12 @@ local _, ns = ...
 local NPA = _G.NemPetAlerts
 if not NPA then return end
 
--- On WoW Forever (Camelot), AuraContainer draws the combat-safe CC label while the voice
--- cue stays disabled until a verified Forever CC spell-ID list exists.
-local projectID, camelotID = rawget(_G, "WOW_PROJECT_ID"), rawget(_G, "WOW_PROJECT_CAMELOT")
-local isForever = camelotID ~= nil and projectID == camelotID
+-- On WoW Forever (Camelot), NPA.Flavor.petCCLabelOnly keeps AuraContainer drawing
+-- the combat-safe CC label while voice cues stay disabled until a verified Forever
+-- CC spell-ID list exists.
+local function IsLabelOnlyMode()
+    return (NPA.Flavor and NPA.Flavor.petCCLabelOnly == true) or false
+end
 
 -- ============================================================
 -- Pet crowd control, drawn and voiced by the client
@@ -27,10 +29,9 @@ local isForever = camelotID ~= nil and projectID == camelotID
 --     is bound to spell IDs, so it covers only the ones in PetCrowdControlSpells.lua.
 
 local L             = ns and ns.L
-local issecretvalue = NPA.issecretvalue or issecretvalue or function() return true end
-local C_UnitAuras   = C_UnitAuras
-local C_Secrets     = rawget(_G, "C_Secrets")
-local UnitIsVisible = rawget(_G, "UnitIsVisible")
+local Client        = (ns and ns.Client) or NPA._client
+local Guard         = (ns and ns.Guard) or NPA._guard
+local IsSecret      = Guard.IsSecret
 local pcall, pairs, ipairs, type = pcall, pairs, ipairs, type
 
 local UNIT              = "pet"
@@ -125,11 +126,8 @@ local function ApplyFlash(label)
 end
 
 local function StylingRestricted()
-    if NPA.ReadBoolean(InCombatLockdown) ~= false then return true end
-    if C_Secrets and C_Secrets.ShouldAurasBeSecret then
-        return NPA.ReadBoolean(C_Secrets.ShouldAurasBeSecret) ~= false
-    end
-    return false
+    if Client.IsInCombat() ~= false then return true end
+    return Client.ShouldAurasBeSecret()
 end
 
 local function Restyle()
@@ -262,10 +260,7 @@ end
 -- unrelated debuffs. Zero buttons is the only way to say "show nothing" for such a unit.
 -- Visibility has no event, so this is re-asked on every pet and player event instead.
 local function PetVisible()
-    if not UnitIsVisible then return true end
-    local ok, visible = pcall(UnitIsVisible, UNIT)
-    if not ok or issecretvalue(visible) then return true end
-    return visible and true or false
+    return Client.UnitIsVisible(UNIT)
 end
 
 local function SetBudget(budget)
@@ -307,19 +302,19 @@ end
 -- Voice cue
 -- ============================================================
 local function CanChangeSounds()
-    local inCombat = NPA.ReadBoolean(InCombatLockdown)
+    local inCombat = Client.IsInCombat()
     if inCombat == false then return true end
     if inCombat == nil then return false end
-    local ok, _, instanceType = pcall(IsInInstance)
-    return ok and not issecretvalue(instanceType) and SOUND_SAFE_INSTANCES[instanceType] == true
+    local instanceType = Client.GetInstanceType()
+    return instanceType ~= nil and SOUND_SAFE_INSTANCES[instanceType] == true
 end
 
 -- `live` is the label's own gate, so the cue is registered exactly while the label may show.
 -- An unreadable resting state already leaves it false. Forever stays label-only until a
 -- verified Forever CC spell-ID list exists.
 local function SyncSounds(live, alert)
-    if isForever then return end
-    if not (C_UnitAuras and C_UnitAuras.AddAuraSound and C_UnitAuras.RemoveAuraSound) then return end
+    if IsLabelOnlyMode() then return end
+    if not Client.HasAuraSoundAPI() then return end
     local spellIDs = NPA.PetCrowdControlSpellIDs
     local trigger = Enum and Enum.UnitAuraSoundTrigger and Enum.UnitAuraSoundTrigger.Added
     if type(spellIDs) ~= "table" or trigger == nil then return end
@@ -334,7 +329,7 @@ local function SyncSounds(live, alert)
 
     local ids = state.soundIDs
     for index = #ids, 1, -1 do
-        pcall(C_UnitAuras.RemoveAuraSound, ids[index])
+        Client.RemoveAuraSound(ids[index])
         ids[index] = nil
     end
 
@@ -348,8 +343,8 @@ local function SyncSounds(live, alert)
     local firstError
     for spellID in pairs(spellIDs) do
         info.spellID = spellID
-        local ok, id = pcall(C_UnitAuras.AddAuraSound, trigger, info)
-        if ok and not issecretvalue(id) and type(id) == "number" then
+        local ok, id = Client.AddAuraSound(trigger, info)
+        if ok and not IsSecret(id) and type(id) == "number" then
             ids[#ids + 1] = id
         elseif not ok and not firstError then
             firstError = id
@@ -390,7 +385,7 @@ function PetCC.Sync()
     if not state.container then
         -- A build refused in combat would disable the label for the session. PLAYER_REGEN_ENABLED
         -- reaches Sync again, and the rule chain keeps the alert until the build lands.
-        if not wanted or NPA.ReadBoolean(InCombatLockdown) ~= false or not Build(alert) then return end
+        if not wanted or Client.IsInCombat() ~= false or not Build(alert) then return end
     end
 
     if wanted then
@@ -412,7 +407,7 @@ function PetCC.IsActive()
 end
 
 function PetCC.IsLabelOnly()
-    return isForever
+    return IsLabelOnlyMode()
 end
 
 function PetCC.CueCount()
@@ -427,7 +422,7 @@ function PetCC.Status()
         .. "  cues=" .. tostring(#state.soundIDs)
         .. "  stylePending=" .. tostring(state.container ~= nil and StyleDiffers())
         .. "  editPreview=" .. tostring(state.preview)
-        .. (isForever and "  mode=label-only" or "")
+        .. (IsLabelOnlyMode() and "  mode=label-only" or "")
 end
 
 -- ============================================================
@@ -438,12 +433,12 @@ events:SetScript("OnEvent", function(_, event, arg1)
     if event == "AURA_DATA_PROVIDER_SWITCH" then
         -- Edit Mode feeds every aura container placeholder auras and offers no opt-out.
         -- A hidden container never parses them.
-        if issecretvalue(arg1) then return end
+        if IsSecret(arg1) then return end
         state.preview = arg1 ~= true
     elseif event == "UNIT_PET" then
         RefreshOccupant()
     elseif (event == "PLAYER_ENTERING_WORLD" or event == "PLAYER_REGEN_ENABLED")
-        and not isForever and #state.soundIDs == 0 and state.soundFailures > 0 then
+        and not IsLabelOnlyMode() and #state.soundIDs == 0 and state.soundFailures > 0 then
         state.soundFailures = 0
         state.soundSig = nil
     end

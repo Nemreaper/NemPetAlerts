@@ -1,6 +1,9 @@
+local _, ns = ...
 local NPA = _G.NemPetAlerts
 if not NPA then return end
 
+local Client         = (ns and ns.Client) or NPA._client
+local Guard          = (ns and ns.Guard) or NPA._guard
 local Check          = NPA.Check
 
 -- Spec Constants
@@ -13,28 +16,23 @@ local state = {
 }
 
 local function IsRaiseDeadOnCooldown()
-    local cSpell = rawget(_G, "C_Spell")
-    local getCD = type(cSpell) == "table" and cSpell.GetSpellCooldown
-    if type(getCD) ~= "function" then return nil, nil end
-    local ok, info = pcall(getCD, SPELL_RAISE_DEAD)
-    if not ok or NPA.issecretvalue(info) or type(info) ~= "table" then return nil, nil end
+    local info = Client.GetSpellCooldown(SPELL_RAISE_DEAD)
+    if not info then return nil, nil end
     local isActive = info.isActive
-    if NPA.issecretvalue(isActive) or type(isActive) ~= "boolean" then
+    if not Guard.IsAccessible(isActive) or type(isActive) ~= "boolean" then
         return nil, nil
     end
     if isActive == false then
         return false, nil
     end
     local isOnGCD = info.isOnGCD
-    if not NPA.issecretvalue(isOnGCD) and isOnGCD == true then
+    if Guard.IsAccessible(isOnGCD) and isOnGCD == true then
         return false, nil
     end
     local startTime, duration = info.startTime, info.duration
-    if not NPA.issecretvalue(startTime) and not NPA.issecretvalue(duration)
-        and type(startTime) == "number" and type(duration) == "number"
-        and startTime == startTime and duration == duration
+    if Guard.IsFiniteNumber(startTime) and Guard.IsFiniteNumber(duration)
         and startTime > 0 and duration > 0 then
-        local remaining = (startTime + duration) - GetTime()
+        local remaining = (startTime + duration) - Client.GetTime()
         if remaining > 0 then
             return true, remaining
         end
@@ -105,21 +103,7 @@ local DeathKnightUnholy = {
     healPetAlertIndex = 3,
 
     extraEvents = {
-        "PLAYER_MOUNT_DISPLAY_CHANGED",
-        "PET_BAR_UPDATE",
-        "PET_BAR_UPDATE_USABLE",
-        "PET_UI_UPDATE",
         "SPELL_UPDATE_COOLDOWN",
-    },
-
-    extraUnitEvents = {
-        { "UNIT_PET", "player" },
-        { "UNIT_AURA", "player", "pet" },
-        { "UNIT_FLAGS", "player", "pet" },
-        { "UNIT_ENTERED_VEHICLE", "player" },
-        { "UNIT_EXITED_VEHICLE", "player" },
-        { "UNIT_HEALTH", "pet" },
-        { "UNIT_MAXHEALTH", "pet" },
     },
 }
 
@@ -185,8 +169,8 @@ function DeathKnightUnholy:GetHighestPriorityAlert(db)
     return nil
 end
 
--- OnEvent
-function DeathKnightUnholy:OnEvent(db, event, ...)
+-- Spec-specific event hook (universal pet-lifecycle events are routed by core)
+function DeathKnightUnholy:OnCustomEvent(_, event)
     if event == "SPELL_UPDATE_COOLDOWN" then
         if NPA.PetAlive() == true then return true end
         local onCD, remaining = IsRaiseDeadOnCooldown()
@@ -206,67 +190,6 @@ function DeathKnightUnholy:OnEvent(db, event, ...)
         NPA.Evaluate()
         return true
     end
-
-    if event == "UNIT_PET" then
-        local unit = ...
-        if unit == "player" then
-            NPA.Evaluate()
-            NPA.ScheduleEvaluate(0.1)
-        end
-        return true
-    end
-
-    if event == "UNIT_AURA" then
-        if NPA.ReadBoolean(InCombatLockdown) ~= false then return true end
-        local unit = ...
-        if unit == "pet" or unit == "player" then
-            NPA.ScheduleEvaluate(0.1)
-        end
-        return true
-    end
-
-    if event == "UNIT_HEALTH" or event == "UNIT_MAXHEALTH" then
-        NPA.OnPetHealth()
-        return true
-    end
-
-    if event == "UNIT_FLAGS" or event == "PLAYER_MOUNT_DISPLAY_CHANGED" then
-        local unit = (event == "UNIT_FLAGS") and (...) or "player"
-        if unit == "player" or unit == "pet" then
-            NPA.Evaluate()
-            if unit == "player" then NPA.ScheduleEvaluate(0.1) end
-        end
-        return true
-    end
-
-    if event == "UNIT_ENTERED_VEHICLE" or event == "UNIT_EXITED_VEHICLE" then
-        local unit = ...
-        if unit == "player" then
-            NPA.Evaluate()
-            NPA.ScheduleEvaluate(0.1)
-        end
-        return true
-    end
-
-    if event == "UNIT_TARGET" then
-        local unit = ...
-        if unit == "pet" then NPA.Evaluate() end
-        return true
-    end
-
-    if event == "PLAYER_REGEN_DISABLED" then
-        NPA.ResetNotAttackingState()
-        NPA.Evaluate()
-        NPA.ScheduleEvaluate()
-        return true
-    end
-
-    if event == "PLAYER_REGEN_ENABLED" then
-        NPA.ResetNotAttackingState()
-        NPA.Evaluate()
-        return true
-    end
-
     return false
 end
 

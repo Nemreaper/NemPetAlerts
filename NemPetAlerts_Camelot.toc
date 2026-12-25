@@ -6,7 +6,7 @@
 ## Category-enUS: Combat
 ## IconTexture: Interface\AddOns\NemPetAlerts\Media\logo
 ## Author: Nemreaper
-## Version: 12.1.26
+## Version: 12.1.27
 ## SavedVariables: NemPetAlertsSV, NemDiagnosticsDB
 ## X-License: MIT
 
@@ -34,6 +34,13 @@ NemDiagnostics.lua
 
 NemVoiceDurations.lua
 NemPetAlerts.lua
+Core\Guard.lua
+Core\Client.lua
+Core\MediaCatalog.lua
+Core\VoiceEngine.lua
+Core\Profiles.lua
+Core\Display.lua
+Core\OptionsPanel.lua
 PetCrowdControlSpells.lua
 PetCC.lua
 

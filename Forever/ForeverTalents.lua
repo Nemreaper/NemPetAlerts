@@ -1,3 +1,4 @@
+local _, ns = ...
 local NPA = rawget(_G, "NemPetAlerts")
 local projectID, camelotID = rawget(_G, "WOW_PROJECT_ID"), rawget(_G, "WOW_PROJECT_CAMELOT")
 if type(NPA) ~= "table" or projectID == nil or projectID ~= camelotID then return end
@@ -5,24 +6,19 @@ if type(NPA) ~= "table" or projectID == nil or projectID ~= camelotID then retur
 local Forever = NPA.Forever
 if not Forever then return end
 
-local IsAccessible = Forever.IsAccessible
-local C_SpellBook  = rawget(_G, "C_SpellBook")
+local Guard       = (ns and ns.Guard) or NPA._guard
+local C_SpellBook = rawget(_G, "C_SpellBook")
 
 local Talents = {}
 NPA.ForeverTalents = Talents
 
 local function Num(value)
-    if not IsAccessible(value) or type(value) ~= "number" then return nil end
+    if not Guard.IsFiniteNumber(value) then return nil end
     return value
 end
 
 -- ok=false means the read itself failed or produced a secret, which is not the same as absent.
-local function RawField(source, key)
-    if not IsAccessible(source) or type(source) ~= "table" then return false end
-    local ok, value = pcall(function() return source[key] end)
-    if not ok or NPA.issecretvalue(value) then return false end
-    return true, value
-end
+local RawField = Guard.ReadField
 
 local function Field(source, key)
     local ok, value = RawField(source, key)
@@ -35,11 +31,7 @@ local function Call(fn, ...)
     return pcall(fn, ...)
 end
 
-local function Bool(fn, ...)
-    local ok, value = Call(fn, ...)
-    if not ok or not IsAccessible(value) or type(value) ~= "boolean" then return nil end
-    return value
-end
+local Bool = Guard.ReadBool
 
 local COMBAT_CONFIG_TYPES = { [1] = true, [4] = true }   -- Enum.TraitConfigType Combat, CamelotCombat
 

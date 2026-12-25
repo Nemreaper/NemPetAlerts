@@ -2,7 +2,7 @@
 
 Pet status, missing-pet, passive-stance, and pet crowd-control warnings for all pet classes in WoW Retail and WoW Forever.
 
-[Download on CurseForge](https://www.curseforge.com/wow/addons/nem-pet-alerts) · [Download GitHub ZIP (v12.1.26)](https://github.com/Nemreaper/NemPetAlerts/releases/latest) · [Nem's Nexus Discord](https://discord.gg/jCp23AmQ6P)
+[Download on CurseForge](https://www.curseforge.com/wow/addons/nem-pet-alerts) · [Download GitHub ZIP (v12.1.27)](https://github.com/Nemreaper/NemPetAlerts/releases/latest) · [Nem's Nexus Discord](https://discord.gg/jCp23AmQ6P)
 
 ![Nem: Pet Alerts](images/cover.png)
 
@@ -17,7 +17,7 @@ Pet status, missing-pet, passive-stance, and pet crowd-control warnings for all 
 
 ## Download and install
 
-Latest release: **v12.1.26** (see [CHANGELOG.md](CHANGELOG.md)).
+Latest release: **v12.1.27** (see [CHANGELOG.md](CHANGELOG.md)).
 
 - **CurseForge (recommended):** Install from [CurseForge](https://www.curseforge.com/wow/addons/nem-pet-alerts).
 - **Manual ZIP:** Download the latest `.zip` from [GitHub Releases](https://github.com/Nemreaper/NemPetAlerts/releases/latest) and extract `NemPetAlerts` into your `Interface/AddOns/` folder.

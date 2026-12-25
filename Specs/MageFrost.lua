@@ -59,23 +59,6 @@ local MageFrost = {
     state             = state,
     hasHealPet        = true,
     healPetAlertIndex = 4,
-
-    extraEvents = {
-        "PLAYER_MOUNT_DISPLAY_CHANGED",
-        "PET_BAR_UPDATE",
-        "PET_BAR_UPDATE_USABLE",
-        "PET_UI_UPDATE",
-    },
-
-    extraUnitEvents = {
-        { "UNIT_PET", "player" },
-        { "UNIT_AURA", "player", "pet" },
-        { "UNIT_FLAGS", "player", "pet" },
-        { "UNIT_ENTERED_VEHICLE", "player" },
-        { "UNIT_EXITED_VEHICLE", "player" },
-        { "UNIT_HEALTH", "pet" },
-        { "UNIT_MAXHEALTH", "pet" },
-    },
 }
 
 -- ShouldRun
@@ -85,6 +68,16 @@ function MageFrost:ShouldRun(db)
     if specID == nil then return nil end
     if specID ~= SPEC_ID then return false end
     return NPA.IsSpellKnownByPlayer(SPELL_SUMMON_WATER_ELEMENTAL)
+end
+
+function MageFrost:GetStatusBanner(_, L)
+    if NPA.IsSpellKnownByPlayer(SPELL_SUMMON_WATER_ELEMENTAL) == false then
+        return {
+            tone = "warn",
+            text = L["No pet talent active (Summon Water Elemental) — live alerts are paused until talented."],
+        }
+    end
+    return nil
 end
 
 -- OnActivate
@@ -124,74 +117,6 @@ function MageFrost:GetHighestPriorityAlert(db)
         end
         return nil
     end
-end
-
--- OnEvent
-function MageFrost:OnEvent(db, event, ...)
-    if event == "UNIT_PET" then
-        local unit = ...
-        if unit == "player" then
-            if NPA.PetAlive() == true then
-                state.petResurrecting = false
-            end
-            NPA.Evaluate()
-            NPA.ScheduleEvaluate(0.1)
-        end
-        return true
-    end
-
-    if event == "UNIT_AURA" then
-        if NPA.ReadBoolean(InCombatLockdown) ~= false then return true end
-        local unit = ...
-        if unit == "pet" or unit == "player" then
-            NPA.ScheduleEvaluate(0.1)
-        end
-        return true
-    end
-
-    if event == "UNIT_HEALTH" or event == "UNIT_MAXHEALTH" then
-        NPA.OnPetHealth()
-        return true
-    end
-
-    if event == "UNIT_FLAGS" or event == "PLAYER_MOUNT_DISPLAY_CHANGED" then
-        local unit = (event == "UNIT_FLAGS") and (...) or "player"
-        if unit == "player" or unit == "pet" then
-            NPA.Evaluate()
-            if unit == "player" then NPA.ScheduleEvaluate(0.1) end
-        end
-        return true
-    end
-
-    if event == "UNIT_ENTERED_VEHICLE" or event == "UNIT_EXITED_VEHICLE" then
-        local unit = ...
-        if unit == "player" then
-            NPA.Evaluate()
-            NPA.ScheduleEvaluate(0.1)
-        end
-        return true
-    end
-
-    if event == "UNIT_TARGET" then
-        local unit = ...
-        if unit == "pet" then NPA.Evaluate() end
-        return true
-    end
-
-    if event == "PLAYER_REGEN_DISABLED" then
-        NPA.ResetNotAttackingState()
-        NPA.Evaluate()
-        NPA.ScheduleEvaluate()
-        return true
-    end
-
-    if event == "PLAYER_REGEN_ENABLED" then
-        NPA.ResetNotAttackingState()
-        NPA.Evaluate()
-        return true
-    end
-
-    return false
 end
 
 -- Debug

@@ -212,7 +212,7 @@ L:RegisterLocale("zhTW", {
     ["Compact Rows"] = "精簡檢視",
     ["Copied!"] = "已複製！",
     ["Current Profile"] = "目前設定檔",
-    ["Disable in Town"] = "在城鎮中停用",
+    ["Disable in Town / Rest Areas"] = "在主城 / 休息區停用",
     ["Drums"] = "Drums",
     ["Expand"] = "展開",
     ["Filter alerts..."] = "篩選警報...",
@@ -279,6 +279,7 @@ L:RegisterLocale("zhTW", {
     ["Only Hunter and Warlock are supported on WoW Forever."] = "WoW Forever 僅支援獵人與術士。",
     ["Play Cue"] = "試聽語音",
     ["Unsupported"] = "不支援",
+    ["Visual label only on WoW Forever until Forever crowd-control spell lists are verified."] = "在 WoW Forever 中目前僅顯示文字標籤，待控場法術清單核實後再啟用語音。",
 })
 
 local M = "Interface\\AddOns\\NemPetAlerts\\Media\\zhTW\\"

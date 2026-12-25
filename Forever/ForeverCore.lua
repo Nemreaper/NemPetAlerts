@@ -1,12 +1,23 @@
+local _, ns = ...
 local NPA = rawget(_G, "NemPetAlerts")
 local projectID, camelotID = rawget(_G, "WOW_PROJECT_ID"), rawget(_G, "WOW_PROJECT_CAMELOT")
 if type(NPA) ~= "table" or projectID == nil or projectID ~= camelotID then return end
 
-local issecretvalue  = NPA.issecretvalue
-local canaccessvalue = rawget(_G, "canaccessvalue") or function() return true end
+local Client = ns and ns.Client
+local Guard  = (ns and ns.Guard) or NPA._guard
 
 local Forever = {}
 NPA.Forever = Forever
+
+-- Populate core's flavor descriptor so PetCC and OptionsPanel carry zero Forever checks.
+if NPA.Flavor then
+    NPA.Flavor.id = "forever"
+    NPA.Flavor.isForever = true
+    NPA.Flavor.petCCLabelOnly = true
+    NPA.Flavor.getUnsupportedGate = function(L)
+        return L["Only Hunter and Warlock are supported on WoW Forever."], L["Class Not Supported"]
+    end
+end
 
 -- One ChrSpecialization per class on Forever (wago 70862), so the class proves the spec.
 Forever.SPEC_IDS = { HUNTER = 1485, WARLOCK = 1490 }
@@ -14,26 +25,14 @@ Forever.SPEC_IDS = { HUNTER = 1485, WARLOCK = 1490 }
 local FOREVER_PET_SPECS = {}
 for _, specID in pairs(Forever.SPEC_IDS) do FOREVER_PET_SPECS[specID] = true end
 
-function Forever.IsAccessible(value)
-    if issecretvalue(value) or value == nil then return false end
-    local ok, accessible = pcall(canaccessvalue, value)
-    return ok and not issecretvalue(accessible) and accessible == true
-end
+Forever.IsAccessible = Guard.IsAccessible
 
 function Forever.DebugValue(value)
-    if issecretvalue(value) then return "<secret>" end
-    if value == nil then return "nil" end
-    if not Forever.IsAccessible(value) then return "<inaccessible>" end
-    return tostring(value)
+    return Guard.DebugValue(value, false)
 end
 
 function Forever.PlayerClass()
-    local ok, _, classFile = pcall(UnitClass, "player")
-    if not ok or not Forever.IsAccessible(classFile) or type(classFile) ~= "string"
-        or classFile == "" then
-        return nil
-    end
-    return classFile
+    return Client and Client.GetPlayerClass() or nil
 end
 
 Forever.specRead = { source = "not_read" }
@@ -45,12 +44,12 @@ local function DiagLog(cat, fmt, ...)
     return pcall(diag.Log, diag, cat, fmt, ...)
 end
 
-local originalGetSpecID = NPA.GetSpecID
 local fallbackLogged = false
 
--- FindActiveModule and the test-mode guard both reach this through the NPA table.
-NPA.GetSpecID = function(allowCache)
-    local ok, raw = pcall(originalGetSpecID, allowCache)
+-- Registered on ns.Client so FindActiveModule and the test-mode guard resolve through
+-- the adapter seam without monkey-patching NPA.GetSpecID.
+local function ResolveForeverSpecID(baseReader, allowCache)
+    local ok, raw = pcall(baseReader, allowCache)
     if not ok or not Forever.IsAccessible(raw) or type(raw) ~= "number" then raw = nil end
     local class = Forever.PlayerClass()
     local classSpec = class and Forever.SPEC_IDS[class]
@@ -91,12 +90,9 @@ function Forever.DebugSpecLine()
         .. "  project=" .. Forever.DebugValue(projectID)
 end
 
--- The core prints module detail only when a module is active; a class without a Forever
--- module still needs the spec read in the same paste.
-local originalRunDebug = NPA.RunDebug
-function NPA:RunDebug(...)
-    originalRunDebug(self, ...)
-    if self.activeModule then return end
-    local ok, line = pcall(Forever.DebugSpecLine)
-    NPA.Msg(ok and line or ("ERROR(forever_core): " .. tostring(line)))
+if Client and Client.SetSpecIDAdapter then
+    Client.SetSpecIDAdapter(ResolveForeverSpecID)
+end
+if Client and Client.SetInactiveDebugProvider then
+    Client.SetInactiveDebugProvider(Forever.DebugSpecLine)
 end

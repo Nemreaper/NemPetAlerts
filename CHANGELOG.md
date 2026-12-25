@@ -2,6 +2,17 @@
 
 ---
 
+## v12.1.27 — December 25, 2026
+
+### Core Architecture & Combat Safety
+
+- **Split core runtime into focused `Core/` modules.** Separated client access, display, guards, media catalog, options, profiles, and voice scheduling into modular `Core/` files while keeping well clear of Lua 5.1 local-variable limits.
+- **Unified secret-value guards and pet event routing.** Consolidated combat secrecy checks in `ns.Guard`, introduced the `ns.Client` adapter, collapsed duplicated Hunter and Warlock spec code into shared factories, and eliminated WoW Forever table churn.
+
+### Diagnostics & Localization
+
+- **Upgraded shared `/nemdiag` diagnostics to v4 rev 4.** Synced shared `NemDiagnostics.lua` to v4 rev 4 across the Nem suite, narrowed internal UI handles, and standardized the rest-area toggle label across all 11 locales.
+
 ## v12.1.26 — December 24, 2026
 
 ### Pet Detection, Unholy & Combat Stability
