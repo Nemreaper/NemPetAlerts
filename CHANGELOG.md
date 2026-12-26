@@ -2,6 +2,13 @@
 
 ---
 
+## v12.1.28 — December 25, 2026
+
+### Live HUD Preview & Hot-Path Performance
+
+- **Moved the Live HUD Preview alert-name pill into the top header strip.** Updated the header strip layout in `NemFramework` and trimmed the redundant `Live HUD · ` prefix from the preview summary when focused.
+- **Reduced combat hot-path and diagnostics allocations.** Pooled `NPA.Defer`, cached `PetCC` and `VoiceEngine` keys to eliminate hot-path string concatenation and inline closures, and pooled `NemDiagnostics` ring-buffer slots.
+
 ## v12.1.27 — December 25, 2026
 
 ### Core Architecture & Combat Safety

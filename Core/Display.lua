@@ -153,6 +153,8 @@ function NPA.GetFlashStyle()
         local norm = "pulse"
         if not enabled then
             norm = "static"
+        elseif rawStyle == "static" or rawStyle == "fade" or rawStyle == "pulse" then
+            norm = rawStyle
         elseif type(rawStyle) == "string" then
             local lower = rawStyle:lower()
             if lower == "static" or lower == "fade" or lower == "pulse" then

@@ -66,10 +66,23 @@ local CLASS_VOICE_PREFIX = {
     WARLOCK     = "Warlock",
 }
 
+local CLASS_VOICE_PREFIX_COLON = {
+    DEATHKNIGHT = "Death Knight:",
+    HUNTER      = "Hunter:",
+    MAGE        = "Mage:",
+    WARLOCK     = "Warlock:",
+}
+
 local function GetActiveClassVoicePrefix()
     local mod = NPA.activeModule
     if not mod then return nil end
     return CLASS_VOICE_PREFIX[mod.class]
+end
+
+local function GetActiveClassVoicePrefixColon()
+    local mod = NPA.activeModule
+    if not mod then return nil end
+    return CLASS_VOICE_PREFIX_COLON[mod.class]
 end
 
 local BUNDLED_SOUNDS = {
@@ -125,23 +138,24 @@ local function GetSoundPath(name)
 end
 
 local function IsTTSSound(name)
-    return type(name) == "string" and name:match("^[^:]+:") ~= nil
+    return type(name) == "string" and (name:find(":", 1, true) or 0) > 1
 end
 NPA.IsTTSSound = IsTTSSound
 
-local function GetTTSPrefix(name)
-    return type(name) == "string" and name:match("^([^:]+):") or nil
-end
-
-local function ClassAwareSoundName(alertKey)
+local function ClassAwareSoundName(alertKey, alert)
     local db = NPA.db
-    local stored = db and db[alertKey .. "SoundName"]
+    local mod = NPA.activeModule
+    if not alert and mod and mod.alertsByKey then
+        alert = mod.alertsByKey[alertKey]
+    end
+    local soundNameKey = (alert and alert._soundNameKey) or (alertKey .. "SoundName")
+    local stored = db and db[soundNameKey]
     if stored and not IsTTSSound(stored) then return stored end
-    local prefix = GetActiveClassVoicePrefix()
-    if stored and prefix and GetTTSPrefix(stored) == prefix then
+    local prefixColon = GetActiveClassVoicePrefixColon()
+    if stored and prefixColon and stored:find(prefixColon, 1, true) == 1 then
         return stored
     end
-    local mod = NPA.activeModule
+    if alert then return alert.defaultSound end
     if mod and mod.alerts then
         for _, a in ipairs(mod.alerts) do
             if a.key == alertKey then return a.defaultSound end
@@ -464,16 +478,23 @@ end
 
 -- PetCC.lua registers its cue with the client instead of playing it, so it needs the file
 -- PlayAlertSound would choose without the playback. Returns nil when the cue is switched off.
-function NPA.ResolveAlertSound(alertKey)
+function NPA.ResolveAlertSound(alertKey, alert)
     local db = NPA.db
-    if not db or not db[alertKey .. "SoundEnabled"] then return nil end
+    if not db then return nil end
     local mod = NPA.activeModule
-    if mod and mod.alerts then
-        for _, alert in ipairs(mod.alerts) do
-            if alert.key == alertKey and alert.noSound then return nil end
+    if not alert and mod and mod.alertsByKey then
+        alert = mod.alertsByKey[alertKey]
+    end
+    local soundEnabledKey = (alert and alert._soundEnabledKey) or (alertKey .. "SoundEnabled")
+    if not db[soundEnabledKey] then return nil end
+    if alert then
+        if alert.noSound then return nil end
+    elseif mod and mod.alerts then
+        for _, a in ipairs(mod.alerts) do
+            if a.key == alertKey and a.noSound then return nil end
         end
     end
-    local soundName = ClassAwareSoundName(alertKey)
+    local soundName = ClassAwareSoundName(alertKey, alert)
     if IsTTSSound(soundName) and db.voiceEnabled == false then return nil end
     local path = GetSoundPath(soundName)
     if type(path) ~= "string" or path == "" then return nil end

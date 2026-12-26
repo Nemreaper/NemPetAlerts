@@ -4,7 +4,7 @@
 ## Category-enUS: Combat
 ## IconTexture: Interface\AddOns\NemPetAlerts\Media\logo
 ## Author: Nemreaper
-## Version: 12.1.27
+## Version: 12.1.28
 ## SavedVariables: NemPetAlertsSV, NemDiagnosticsDB
 ## X-License: MIT
 

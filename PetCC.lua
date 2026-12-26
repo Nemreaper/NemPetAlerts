@@ -58,7 +58,9 @@ local state = {
     soundIDs      = {},
     want          = {},
     have          = {},
-    soundSig      = false,
+    soundApplied  = true,
+    soundPath     = false,
+    soundChannel  = false,
     soundFailures = 0,
     shown         = false,
     budget        = 1,
@@ -89,7 +91,7 @@ end
 local function ReadStyle(alert)
     local db, want = NPA.db, state.want
     local col = (db.alertColors and db.alertColors[alert.key]) or alert.defaultColor or WHITE
-    local custom = db[alert.key .. "AlertText"]
+    local custom = db[alert._alertTextKey or (alert.key .. "AlertText")]
     want.font, want.size, want.flags = NPA.GetAlertFont()
     want.r, want.g, want.b = col.r, col.g, col.b
     want.text = (custom and custom ~= "") and custom or (L and L[alert.text]) or alert.text
@@ -234,13 +236,15 @@ local function Build(alert)
     return true
 end
 
+local function BounceContainer(container)
+    container:Hide()
+    container:Show()
+end
+
 local function Bounce()
     local container = state.container
     if not container or not state.shown then return end
-    local ok, err = pcall(function()
-        container:Hide()
-        container:Show()
-    end)
+    local ok, err = pcall(BounceContainer, container)
     if not ok then LogOnce("bounce", "container refresh failed: %s", tostring(err)) end
 end
 
@@ -287,13 +291,15 @@ end
 
 -- The token keeps its name when a new pet takes it, so the container sees no change and
 -- keeps the previous pet's auras. Pointing it at nobody and back is a change it does see.
+local function RebindContainerUnit(container)
+    container:SetUnit(NO_UNIT)
+    container:SetUnit(UNIT)
+end
+
 local function RefreshOccupant()
     local container = state.container
     if not container then return end
-    local ok, err = pcall(function()
-        container:SetUnit(NO_UNIT)
-        container:SetUnit(UNIT)
-    end)
+    local ok, err = pcall(RebindContainerUnit, container)
     if not ok then LogOnce("occupant", "pet swap refresh failed: %s", tostring(err)) end
     Bounce()
 end
@@ -320,10 +326,13 @@ local function SyncSounds(live, alert)
     if type(spellIDs) ~= "table" or trigger == nil then return end
 
     local path, channel
-    if live then path, channel = NPA.ResolveAlertSound(alert.key) end
+    if live then path, channel = NPA.ResolveAlertSound(alert.key, alert) end
 
-    local sig = path and (path .. "|" .. channel) or false
-    if sig == state.soundSig then return end
+    local wantPath = path or false
+    local wantChannel = (path and channel) or false
+    if state.soundApplied and state.soundPath == wantPath and state.soundChannel == wantChannel then
+        return
+    end
     -- Not recorded as applied, so the next event that reaches Sync asks again.
     if not CanChangeSounds() then return end
 
@@ -334,7 +343,9 @@ local function SyncSounds(live, alert)
     end
 
     if not path then
-        state.soundSig = false
+        state.soundApplied = true
+        state.soundPath = false
+        state.soundChannel = false
         Log("cue registrations removed")
         return
     end
@@ -352,7 +363,9 @@ local function SyncSounds(live, alert)
     end
 
     if #ids > 0 then
-        state.soundSig = sig
+        state.soundApplied = true
+        state.soundPath = wantPath
+        state.soundChannel = wantChannel
         state.soundFailures = 0
         Log("cue registered for %d spells: %s", #ids, tostring(path))
         return
@@ -361,11 +374,15 @@ local function SyncSounds(live, alert)
     state.soundFailures = state.soundFailures + 1
     if state.soundFailures >= MAX_SOUND_FAILURES then
         -- Recorded as applied so a client that refuses every registration is not asked 161
-        -- times on each event. A settings change produces a new signature and one more try.
-        state.soundSig = sig
+        -- times on each event. A settings change produces a new path/channel and one more try.
+        state.soundApplied = true
+        state.soundPath = wantPath
+        state.soundChannel = wantChannel
         Log("cue registration abandoned: %s", tostring(firstError or "client returned no id"))
     else
-        state.soundSig = nil
+        state.soundApplied = false
+        state.soundPath = false
+        state.soundChannel = false
     end
 end
 
@@ -380,7 +397,7 @@ function PetCC.Sync()
     if not db or not display then return end
 
     local alert = FindAlert()
-    local wanted = (db.enabled and alert and db[alert.key .. "Enabled"]) and true or false
+    local wanted = (db.enabled and alert and db[alert._enabledKey or (alert.key .. "Enabled")]) and true or false
 
     if not state.container then
         -- A build refused in combat would disable the label for the session. PLAYER_REGEN_ENABLED
@@ -440,7 +457,9 @@ events:SetScript("OnEvent", function(_, event, arg1)
     elseif (event == "PLAYER_ENTERING_WORLD" or event == "PLAYER_REGEN_ENABLED")
         and not IsLabelOnlyMode() and #state.soundIDs == 0 and state.soundFailures > 0 then
         state.soundFailures = 0
-        state.soundSig = nil
+        state.soundApplied = false
+        state.soundPath = false
+        state.soundChannel = false
     end
     if NPA.SafeCall("PetCC", PetCC.Sync) then NPA._errors.PetCC = nil end
 end)

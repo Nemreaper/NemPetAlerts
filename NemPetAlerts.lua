@@ -32,7 +32,7 @@ NPA.Flavor = {
     unsupportedGateReason = nil,
 }
 
-local NPA_VERSION = "v12.1.27"
+local NPA_VERSION = "v12.1.28"
 
 -- Shared Nem diagnostics logger, nil until PLAYER_LOGIN registers this addon as a source.
 local NPADiag
@@ -298,6 +298,12 @@ function NPA:RegisterSpec(key, mod)
         seenKeys[legacyKey] = true
         alert.legacyKey = legacyKey
         alert.key = key .. "__" .. legacyKey
+        alert._enabledKey = alert.key .. "Enabled"
+        alert._alertTextKey = alert.key .. "AlertText"
+        alert._soundEnabledKey = alert.key .. "SoundEnabled"
+        alert._soundNameKey = alert.key .. "SoundName"
+        if not mod.alertsByKey then mod.alertsByKey = {} end
+        mod.alertsByKey[alert.key] = alert
         if legacyKey == "petNotAttacking" then
             mod._notAttackingEnabledKey = alert.key .. "Enabled"
         end
@@ -624,19 +630,21 @@ function NPA.InterruptNotAttackingState()
     NPA.notAttackingState.continuityUnknown = true
 end
 
+local function OnNotAttackingTimerFired(firedTimer)
+    local nas = NPA.notAttackingState
+    if not nas.timer then return end
+    if firedTimer ~= nil and firedTimer ~= nas.timer then return end
+    nas.timer = nil
+    nas.timerDeadline = nil
+    if NPA.Evaluate then NPA.Evaluate() end
+end
+
 local function ScheduleNotAttackingCheck(deadline)
     local nas = NPA.notAttackingState
     if nas.timerDeadline == deadline and nas.timer then return end
     CancelNotAttackingTimer()
     nas.timerDeadline = deadline
-    local timer
-    timer = C_Timer.NewTimer(math_max(0, deadline - GetTime()), function()
-        if nas.timer ~= timer then return end
-        nas.timer = nil
-        nas.timerDeadline = nil
-        if NPA.Evaluate then NPA.Evaluate() end
-    end)
-    nas.timer = timer
+    nas.timer = C_Timer.NewTimer(math_max(0, deadline - GetTime()), OnNotAttackingTimerFired)
 end
 
 local function HasLivingHostileTarget()
@@ -852,6 +860,7 @@ end
 local Evaluate
 
 local deferred = {}
+local deferredPool = {}
 function NPA.HasDeferred(key)
     return deferred[key] ~= nil
 end
@@ -859,23 +868,51 @@ end
 function NPA.CancelDeferred(onlyKey)
     if onlyKey then
         if deferred[onlyKey] then deferred[onlyKey]:Cancel(); deferred[onlyKey] = nil end
+        local slot = deferredPool[onlyKey]
+        if slot then
+            slot.gen = slot.gen + 1
+            slot.mod = nil
+            slot.callback = nil
+        end
         return
     end
-    for key, timer in pairs(deferred) do timer:Cancel(); deferred[key] = nil end
+    for key, timer in pairs(deferred) do
+        timer:Cancel()
+        deferred[key] = nil
+        local slot = deferredPool[key]
+        if slot then
+            slot.gen = slot.gen + 1
+            slot.mod = nil
+            slot.callback = nil
+        end
+    end
 end
 
 -- Replaceable event coalescing and finite known-expiry wakes, owned by this activation.
+-- Explicitly keeps cancellable C_Timer.NewTimer while pooling one runner closure per key.
 function NPA.Defer(key, delay, callback)
     if deferred[key] then deferred[key]:Cancel() end
-    local mod = NPA.activeModule
-    local timer
-    timer = C_Timer.NewTimer(delay or 0, function()
-        if deferred[key] ~= timer then return end
-        deferred[key] = nil
-        if NPA.activeModule ~= mod or not NPA.db or not NPA.db.enabled then return end
-        callback()
-    end)
-    deferred[key] = timer
+    local slot = deferredPool[key]
+    if not slot then
+        slot = { gen = 0, mod = nil, callback = nil, runner = nil }
+        slot.runner = function(firedTimer)
+            local active = deferred[key]
+            if not active then return end
+            if firedTimer ~= nil and firedTimer ~= active then return end
+            deferred[key] = nil
+            local mod = slot.mod
+            local cb = slot.callback
+            slot.mod = nil
+            slot.callback = nil
+            if NPA.activeModule ~= mod or not NPA.db or not NPA.db.enabled then return end
+            if cb then cb() end
+        end
+        deferredPool[key] = slot
+    end
+    slot.gen = slot.gen + 1
+    slot.mod = NPA.activeModule
+    slot.callback = callback
+    deferred[key] = C_Timer.NewTimer(delay or 0, slot.runner)
 end
 
 function hot.RunScheduledEvaluate()

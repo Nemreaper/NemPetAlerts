@@ -207,6 +207,15 @@ function NPA:BuildOptionsPanel()
             end
         end
         local yVal = db.y or CORE_DEFAULTS.y
+        local focusLabel = focusedAlert and L[focusedAlert.label] or nil
+        local hasFocus = type(focusLabel) == "string" and focusLabel ~= ""
+        local summaryText = hasFocus
+            and string_format("%s · %dpx · %s · %s",
+                db.fontName or DEFAULT_FONT_NAME,
+                db.fontSize or 25, OutlineDisplayText(), FlashDisplayText())
+            or string_format("%s · %s · %dpx · %s · %s",
+                L["Live HUD"], db.fontName or DEFAULT_FONT_NAME,
+                db.fontSize or 25, OutlineDisplayText(), FlashDisplayText())
         preview:Update({
             fontPath   = GetCurrentFontPath(),
             fontSize   = db.fontSize or 25,
@@ -214,11 +223,9 @@ function NPA:BuildOptionsPanel()
             flash      = db.flash and true or false,
             flashStyle = db.flashStyle or "pulse",
             unlocked   = coreState.unlocked and true or false,
-            focusLabel = focusedAlert and L[focusedAlert.label] or nil,
+            focusLabel = hasFocus and focusLabel or "",
             focusedRow = focusedAlert and focusedAlert.key or nil,
-            summary    = string_format("%s · %s · %dpx · %s · %s",
-                L["Live HUD"], db.fontName or DEFAULT_FONT_NAME,
-                db.fontSize or 25, OutlineDisplayText(), FlashDisplayText()),
+            summary    = summaryText,
             anchorText = string_format("%s (%d, %s%d)",
                 db.point or "CENTER", db.x or 0, yVal >= 0 and "+" or "", yVal),
             lines      = previewLines,
