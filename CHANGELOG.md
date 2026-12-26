@@ -2,6 +2,14 @@
 
 ---
 
+## v12.1.29 — December 26, 2026
+
+### Addon Icon & Pet Health Guard Hardening
+
+- **Added miniature hex-only AddOn List icon.** Wired `Media/addon-icon.tga` as the `## IconTexture` in both Retail and WoW Forever `.toc` files while keeping existing logo assets intact.
+- **Added Patch 12.2 `SecretCapability.Color` forward-compatibility hardening.** Gated pet-health `ColorCurve` -> `SetAlpha` handling on `Enum.SecretCapability.Color` with fail-closed capability checks when present (and a `ColorCurve:Evaluate` fallback path if needed), while preserving the zero-allocation scalar curve path on 12.1.7 live.
+- **Fixed `nil` pet-health alpha guard edge case.** Rejected `nil` results from `UnitHealthPercent` or `ColorCurve:GetRGBA()` before reaching `SetAlpha`, clearing health presentation instead of passing `nil`.
+
 ## v12.1.28 — December 25, 2026
 
 ### Live HUD Preview & Hot-Path Performance

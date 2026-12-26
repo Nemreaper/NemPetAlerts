@@ -32,7 +32,7 @@ NPA.Flavor = {
     unsupportedGateReason = nil,
 }
 
-local NPA_VERSION = "v12.1.28"
+local NPA_VERSION = "v12.1.29"
 
 -- Shared Nem diagnostics logger, nil until PLAYER_LOGIN registers this addon as a source.
 local NPADiag
@@ -172,6 +172,10 @@ end
 function hot.ReadColorAlpha(color)
     local _, _, _, a = color:GetRGBA()
     return a
+end
+
+function hot.EvaluateColorCurve(curve, x)
+    return curve:Evaluate(x)
 end
 
 function hot.CheckNoPetSuppress(fn, arg)
@@ -763,8 +767,20 @@ local petHealthCurveThreshold = nil
 function NPA.GetPetHealthWarningAlpha()
     if NPA.PetAlive() ~= true then return nil end
     if not UnitHealthPercent or not C_CurveUtil then return nil end
-    local useScalar = type(C_CurveUtil.CreateCurve) == "function"
-    local useColor = not useScalar and type(C_CurveUtil.CreateColorCurve) == "function"
+    -- On 12.2+, SetAlpha requires SecretCapability.Color. Scalar CreateCurve()
+    -- only yields Scalar|Format caps, so require CreateColorCurve() when
+    -- Enum.SecretCapability.Color exists; keep zero-alloc CreateCurve() on 12.1.7.
+    local requireColorCap = ns.Guard.GetSecretColorCap() ~= nil
+    local hasColor = type(C_CurveUtil.CreateColorCurve) == "function"
+    local hasScalar = type(C_CurveUtil.CreateCurve) == "function"
+    local useColor, useScalar
+    if requireColorCap then
+        useColor = hasColor
+        useScalar = false
+    else
+        useScalar = hasScalar
+        useColor = not useScalar and hasColor
+    end
     if not useScalar and not useColor then return nil end
     local threshold = (NPA.db and NPA.db.healPetThreshold) or HEAL_PET_THRESHOLD
     if not petHealthCurve or petHealthCurveThreshold ~= threshold
@@ -785,17 +801,33 @@ function NPA.GetPetHealthWarningAlpha()
         petHealthCurveThreshold = threshold
     end
     local ok, result = ns.Client.GetUnitHealthPercent("pet", petHealthCurve)
-    if not ok then return nil end
+    if not ok or result == nil then return nil end
     if not hot.petHealthCurveIsColor then
         -- Opaque scalar display result, not evidence for a gameplay decision.
         -- Forward directly to SetAlpha without inspecting it.
         return result, true
     end
-    -- Fallback ColorCurve path: extract and forward alpha without inspecting the color.
+    -- ColorCurve path: extract and forward alpha without inspecting the color.
     local okAlpha, a = pcall(hot.ReadColorAlpha, result)
-    if not okAlpha then return nil end
-    -- Separate readable success from the opaque scalar. Callers never inspect alpha.
-    return a, true
+    if okAlpha and a ~= nil and (not requireColorCap or ns.Guard.HasSecretColorCap(a)) then
+        -- Separate readable success from the opaque scalar. Callers never inspect alpha.
+        return a, true
+    end
+    -- 12.2 fallback: if UnitHealthPercent(unit, false, colorCurve) did not attach
+    -- SecretCapability.Color, evaluate the scalar percent through ColorCurve:Evaluate.
+    if requireColorCap then
+        local okPct, pct = ns.Client.GetUnitHealthPercent("pet", nil)
+        if okPct and pct ~= nil then
+            local okEval, color = pcall(hot.EvaluateColorCurve, petHealthCurve, pct)
+            if okEval then
+                local okEvalAlpha, evalAlpha = pcall(hot.ReadColorAlpha, color)
+                if okEvalAlpha and evalAlpha ~= nil and ns.Guard.HasSecretColorCap(evalAlpha) then
+                    return evalAlpha, true
+                end
+            end
+        end
+    end
+    return nil
 end
 
 function NPA.ResetHealthCurve()

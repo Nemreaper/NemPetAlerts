@@ -29,6 +29,24 @@ function Guard.IsAccessible(value)
     return ok and not Guard.IsSecret(accessible) and accessible == true
 end
 
+function Guard.GetSecretColorCap()
+    local enumTbl = rawget(_G, "Enum")
+    local caps = type(enumTbl) == "table" and enumTbl.SecretCapability
+    local colorCap = type(caps) == "table" and caps.Color
+    if type(colorCap) == "number" then return colorCap end
+    return nil
+end
+
+function Guard.HasSecretColorCap(value)
+    if not Guard.IsSecret(value) then return true end
+    local colorCap = Guard.GetSecretColorCap()
+    if not colorCap then return true end
+    local fn = rawget(_G, "hasallsecretcaps")
+    if type(fn) ~= "function" then return false end
+    local ok, hasCap = pcall(fn, value, colorCap)
+    return ok and not Guard.IsSecret(hasCap) and hasCap == true
+end
+
 function Guard.IsFiniteNumber(value)
     return Guard.IsAccessible(value)
         and type(value) == "number"

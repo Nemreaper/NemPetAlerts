@@ -674,7 +674,10 @@ function hot.UpdateHealthPresentationBody()
         return
     end
     local alpha, known = NPA.GetPetHealthWarningAlpha()
-    if known ~= true then ClearHealthPresentation(); return end
+    if known ~= true or alpha == nil or not ns.Guard.HasSecretColorCap(alpha) then
+        ClearHealthPresentation()
+        return
+    end
     f.healPetFrame:SetAlpha(alpha)
     if not f.alertRows[idx].textFS:IsShown() then
         f.alertRows[idx].textFS:Show()

@@ -4,9 +4,9 @@
 ## Title: Nem: Pet Alerts
 ## Notes: Pet status warnings for all pet classes. Type /npa to open options.
 ## Category-enUS: Combat
-## IconTexture: Interface\AddOns\NemPetAlerts\Media\logo
+## IconTexture: Interface\AddOns\NemPetAlerts\Media\addon-icon
 ## Author: Nemreaper
-## Version: 12.1.28
+## Version: 12.1.29
 ## SavedVariables: NemPetAlertsSV, NemDiagnosticsDB
 ## X-License: MIT
 
